@@ -73,6 +73,12 @@
   .gate-upload-label { display: block; font-size: 0.74rem; margin-top: 0.4rem; }
   .gate-upload { max-width: 14rem; font-size: 0.74rem; }
   #done-status { min-height: 1.2em; margin: 0.5rem 0 0; }
+  .digest-actions-head { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .digest-legend-note { margin-top: 0.75rem; font-size: 0.8rem; line-height: 1.45; }
+  .col-nowrap { white-space: nowrap; }
+  .match-fix { margin-top: 0.35rem; display: flex; gap: 0.25rem; flex-wrap: wrap; }
+  .btn-purchase { border-color: rgba(139, 92, 246, 0.4); }
+  .btn-gate { border-color: rgba(245, 158, 11, 0.4); }
 </style>
 {% endblock %}
 
@@ -100,7 +106,7 @@
         <strong>{{ total }}</strong> Treffer
       </p>
     </div>
-    <div class="flex-wrap-gap">
+    <div class="digest-actions-head">
       <a href="/digest/durchhoeren" class="btn-page">{{ icon("headphones", 14) }} Durchhören</a>
       <a href="/digest?download_kind=gate&amp;status=open" class="btn-page">{{ icon("gate", 14) }} Offene Gates</a>
       <a href="/digest?download_kind=store" class="btn-page">{{ icon("store", 14) }} Kaufliste (nur Store)</a>
@@ -133,7 +139,7 @@
           <div><strong>Nur Stream:</strong> Kein legaler Download verfügbar (sc-digger lädt keine Stream-Rips).</div>
         </div>
       </div>
-      <div class="mt-3 fs-80">
+      <div class="digest-legend-note">
         <strong>Feedback:</strong>
         👍 <em>Gefällt mir</em> belohnt den Artist im Reputations-Scoring und schlägt Tracks in <code>/mix</code> vor.
         👎 <em>Passt nicht</em> führt bei mehreren Dislikes zu Punkteabzug.
@@ -264,15 +270,15 @@
     <tbody>
       {% for item in items %}
       <tr class="{% if item.gate_done_at %}is-done{% endif %}">
-        <td data-label="Datum" data-column="date" class="mono meta" style="white-space: nowrap; font-size: 0.78rem;">
+        <td data-label="Datum" data-column="date" class="mono meta-sm col-nowrap">
           {{ item.reported_at | localtime }}
         </td>
-        <td data-label="Artist" data-column="artist" style="font-weight: 600;">{% if item.sc_id %}<a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.artist or "—" }}</a>{% else %}{{ item.artist or "—" }}{% endif %}</td>
+        <td data-label="Artist" data-column="artist" class="fw-600">{% if item.sc_id %}<a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.artist or "—" }}</a>{% else %}{{ item.artist or "—" }}{% endif %}</td>
         <td data-label="Titel" data-column="title">
           <strong>{% if item.sc_id %}<a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.title }}</a>{% else %}{{ item.title }}{% endif %}</strong>
           {% set engagement = engagement_line(item.plays, item.likes, item.reposts) %}
           {% if engagement %}
-          <div class="meta" style="font-size: 0.72rem; margin-top: 0.15rem;">{{ engagement }}</div>
+          <div class="meta-dim-xs">{{ engagement }}</div>
           {% endif %}
         </td>
         <td data-label="Download-Art" data-column="download_kind">
@@ -295,7 +301,7 @@
           <span class="badge badge-muted">Offen</span>
           {% endif %}
           {% if item.sc_id %}
-          <div class="match-fix" data-sc-id="{{ item.sc_id }}" style="margin-top: 0.35rem; display: flex; gap: 0.25rem; flex-wrap: wrap;">
+          <div class="match-fix" data-sc-id="{{ item.sc_id }}">
             <button type="button" class="btn-page btn-xs" data-override="already_in_collection" onclick="sendMatchOverride(this)">Schon in Sammlung</button>
             <button type="button" class="btn-page btn-xs" data-override="not_duplicate" onclick="sendMatchOverride(this)">Kein Duplikat</button>
             <button type="button" class="btn-page btn-xs" data-override="clear" onclick="sendMatchOverride(this)">Zurücknehmen</button>
@@ -324,23 +330,23 @@
         </td>
         <td data-label="Plays" class="mono meta">{{ item.plays or 0 }}</td>
         <td data-label="Likes" class="mono meta">{{ item.likes or 0 }}</td>
-        <td data-label="" style="white-space: nowrap;">
+        <td data-label="" class="col-nowrap">
           {# Nur http/https verlinken: die URLs stammen aus fremden Feeds, ein
              javascript:-Wert darf nicht ins href. #}
           {% set url_href = item.url if item.url and (item.url.startswith("http://") or item.url.startswith("https://")) else "" %}
           {% set purchase_href = item.purchase_url if item.purchase_url and (item.purchase_url.startswith("http://") or item.purchase_url.startswith("https://")) else "" %}
           {% set gate_href = item.gate_url if item.gate_url and (item.gate_url.startswith("http://") or item.gate_url.startswith("https://")) else "" %}
           {% if url_href %}
-          <a href="{{ url_href }}" target="_blank" rel="noopener" class="btn-page" style="padding: 0.2rem 0.5rem; font-size: 0.74rem;">
+          <a href="{{ url_href }}" target="_blank" rel="noopener" class="btn-page btn-xs">
             SoundCloud ↗
           </a>
           {% endif %}
           {% if purchase_href %}
-          <a href="{{ purchase_href }}" target="_blank" rel="noopener" class="btn-page" style="padding: 0.2rem 0.5rem; font-size: 0.74rem; border-color: rgba(139, 92, 246, 0.4);">
+          <a href="{{ purchase_href }}" target="_blank" rel="noopener" class="btn-page btn-xs btn-purchase">
             🛒 Bandcamp / Kaufen ↗
           </a>
           {% elif gate_href %}
-          <a href="{{ gate_href }}" target="_blank" rel="noopener" class="btn-page" style="padding: 0.2rem 0.5rem; font-size: 0.74rem; border-color: rgba(245, 158, 11, 0.4);">
+          <a href="{{ gate_href }}" target="_blank" rel="noopener" class="btn-page btn-xs btn-gate">
             🌐 Gate öffnen ↗
           </a>
           {% endif %}

@@ -26,28 +26,44 @@
   .config-view-toggle { display: inline-flex; gap: 0.35rem; margin: 0.25rem 0 0.75rem; }
   .config-view-toggle button { font-size: 0.8rem; padding: 0.3rem 0.75rem; }
   .config-view-toggle button[aria-pressed="true"] { border-color: var(--accent-primary); color: var(--text-main); }
+  .config-head { display: flex; justify-content: space-between; align-items: flex-start; }
+  .config-title { margin: 0 0 0.5rem 0; }
+  .config-verlauf-btn { white-space: nowrap; font-size: 0.9rem; margin-left: 1rem; }
+  .config-alert { margin-bottom: 1.5rem; }
+  .config-saved-msg { margin: 0; color: #93c5fd; font-weight: 600; }
+  .config-problem-list { margin: 0; padding-left: 1.25rem; }
+  .config-nav-label { font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; font-weight: 700; align-self: center; margin-right: 0.25rem; }
+  .config-search { margin: 0.75rem 0 1rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+  .config-search label { margin: 0; font-size: 0.85rem; font-weight: 600; }
+  .config-search input { flex: 1; max-width: 480px; min-width: 240px; }
+  .config-no-hits { margin: 1rem 0; color: var(--text-dim); }
+  .config-sec-head { flex-direction: column; align-items: flex-start; gap: 0.25rem; }
+  .field[data-local="true"] { background: rgba(59, 130, 246, 0.04); padding: 0.85rem; border-radius: 6px; border: 1px solid rgba(59, 130, 246, 0.2); margin: 0.75rem 0; }
+  .field-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.25rem; }
+  .config-save-bar { position: sticky; bottom: 1rem; z-index: 10; box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+  .config-save-actions { display: flex; justify-content: flex-end; gap: 0.75rem; }
 </style>
 <div class="card">
-  <div class="card-header" style="display: flex; justify-content: space-between; align-items: flex-start;">
+  <div class="card-header config-head">
     <div>
-      <h1 style="margin: 0 0 0.5rem 0;">sc-digger Konfiguration</h1>
-      <p class="help" style="margin-bottom: 0;">Änderungen werden nur in die lokale Override-Datei geschrieben und gelten ab dem
+      <h1 class="config-title">sc-digger Konfiguration</h1>
+      <p class="help mb-0">Änderungen werden nur in die lokale Override-Datei geschrieben und gelten ab dem
 nächsten Lauf. Der laufende Telegram-Bot liest die Datei erst nach einem Neustart. Die versionierte
 <code>config.yaml</code> wird nie verändert; Betriebspfade und Zugangsdaten sind hier nicht änderbar.</p>
     </div>
-    <a href="/config/verlauf" class="btn-page" style="white-space: nowrap; font-size: 0.9rem; margin-left: 1rem;">Verlauf</a>
+    <a href="/config/verlauf" class="btn-page config-verlauf-btn">Verlauf</a>
   </div>
 </div>
 
 {% if saved %}
-<div class="alert-box info" style="margin-bottom: 1.5rem;">
-  <p class="from-local" style="margin: 0; color: #93c5fd; font-weight: 600;">Gespeichert.</p>
+<div class="alert-box info config-alert">
+  <p class="from-local config-saved-msg">Gespeichert.</p>
 </div>
 {% endif %}
 
 {% if problems %}
-<div class="alert-box warn" style="margin-bottom: 1.5rem;">
-  <ul style="margin: 0; padding-left: 1.25rem;">
+<div class="alert-box warn config-alert">
+  <ul class="config-problem-list">
   {% for problem in problems %}
     <li class="problem-{{ problem.level }}">{{ problem.path }}: {{ problem.message }}</li>
   {% endfor %}
@@ -56,7 +72,7 @@ nächsten Lauf. Der laufende Telegram-Bot liest die Datei erst nach einem Neusta
 {% endif %}
 
 <nav class="jump-nav" aria-label="Konfigurationsabschnitte">
-  <span style="font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; font-weight: 700; align-self: center; margin-right: 0.25rem;">Bereiche:</span>
+  <span class="config-nav-label">Bereiche:</span>
   {% for sec in sections %}
     <a href="/config/{{ sec.slug }}"{% if sec.slug == section.slug %} class="active" aria-current="page"{% endif %}>{{ sec.title }}</a>
   {% endfor %}
@@ -65,16 +81,16 @@ nächsten Lauf. Der laufende Telegram-Bot liest die Datei erst nach einem Neusta
 <form method="post" action="{{ save_action }}">
   <input type="hidden" name="{{ section_field }}" value="{{ section.slug }}">
 
-  <div class="config-search" style="margin: 0.75rem 0 1rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-    <label for="config-suche" style="margin: 0; font-size: 0.85rem; font-weight: 600;">Feld suchen</label>
-    <input type="search" id="config-suche" placeholder="Feld suchen (Bezeichnung, Erklärung, Pfad)" style="flex: 1; max-width: 480px; min-width: 240px;">
+  <div class="config-search">
+    <label for="config-suche">Feld suchen</label>
+    <input type="search" id="config-suche" placeholder="Feld suchen (Bezeichnung, Erklärung, Pfad)">
   </div>
 
-  <p id="config-keine-treffer" hidden style="margin: 1rem 0; color: var(--text-dim);">Kein Feld passt zur Suche.</p>
+  <p id="config-keine-treffer" hidden class="config-no-hits">Kein Feld passt zur Suche.</p>
 
   <div class="card" id="sec-{{ section.slug }}">
-    <div class="card-header" style="flex-direction: column; align-items: flex-start; gap: 0.25rem;">
-      <h2 style="margin: 0;">{{ section.title }}</h2>
+    <div class="card-header config-sec-head">
+      <h2 class="m-0">{{ section.title }}</h2>
       {% if section_description %}
       <div class="section-desc">{{ section_description }}</div>
       {% endif %}
@@ -87,9 +103,9 @@ nächsten Lauf. Der laufende Telegram-Bot liest die Datei erst nach einem Neusta
     </div>
     {% endif %}
     {% for field in section.fields %}
-    <div class="field" data-important="{{ 'true' if field.important else 'false' }}" data-local="{{ 'true' if field.path in local_paths else 'false' }}" data-suchtext="{{ field.label|lower }} {{ field.help|lower }} {{ field.path|lower }}" {% if field.path in local_paths %}style="background: rgba(59, 130, 246, 0.04); padding: 0.85rem; border-radius: 6px; border: 1px solid rgba(59, 130, 246, 0.2); margin: 0.75rem 0;"{% endif %}>
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.25rem;">
-        <label for="f-{{ field.path }}" style="margin-bottom: 0;">{{ field.label }}</label>
+    <div class="field" data-important="{{ 'true' if field.important else 'false' }}" data-local="{{ 'true' if field.path in local_paths else 'false' }}" data-suchtext="{{ field.label|lower }} {{ field.help|lower }} {{ field.path|lower }}">
+      <div class="field-head">
+        <label for="f-{{ field.path }}" class="mb-0">{{ field.label }}</label>
         {% if field.path in local_paths %}
         <span class="field-badge local">Lokal geändert</span>
         {% endif %}
@@ -122,8 +138,8 @@ nächsten Lauf. Der laufende Telegram-Bot liest die Datei erst nach einem Neusta
     {% endfor %}
   </div>
 
-  <div class="card" id="config-save-bar" style="position: sticky; bottom: 1rem; z-index: 10; box-shadow: 0 4px 20px rgba(0,0,0,0.5);">
-    <div style="display: flex; justify-content: flex-end; gap: 0.75rem;">
+  <div class="card config-save-bar" id="config-save-bar">
+    <div class="config-save-actions">
       <button type="submit" formaction="{{ preview_action }}" formmethod="post">Vorschau</button>
       <button type="submit">Speichern</button>
     </div>

@@ -2,36 +2,46 @@
 
 {% block title %}Smartlists – sc-digger{% endblock %}
 
+{% block extra_head %}
+<style>
+  .smartlists-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; }
+  .card-lead { margin-top: 0.6rem; margin-bottom: 0; }
+  .empty-card { margin-top: 1rem; text-align: center; padding: 2.5rem 1rem; }
+  .empty-card-lead { margin: 0; font-size: 0.95rem; }
+  .card-spaced { margin-top: 1.25rem; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="card">
-  <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;">
+  <div class="smartlists-head">
     <div>
-      <h1 style="margin: 0;">📋 Smartlists</h1>
-      <p class="meta" style="margin: 0.25rem 0 0;">
+      <h1 class="m-0">📋 Smartlists</h1>
+      <p class="meta mt-1 mb-0">
         Gespeicherte Regellisten &middot; <strong>{{ rows | length }}</strong> {% if rows | length == 1 %}Liste{% else %}Listen{% endif %}
       </p>
     </div>
-    <div style="display: flex; gap: 0.6rem;">
-      <a href="/mix" class="btn-page" style="font-size: 0.82rem;">&larr; Zum Mix-Bereich</a>
+    <div class="flex-wrap-gap">
+      <a href="/mix" class="btn-page btn-sm">&larr; Zum Mix-Bereich</a>
     </div>
   </div>
-  <p class="meta" style="margin-top: 0.6rem; margin-bottom: 0;">
+  <p class="meta card-lead">
     Dynamische Filter über die Sammlung (BPM, Tonart, Energie, Rating, Tags). Jede Liste kann direkt als M3U8-Playlist heruntergeladen werden.
   </p>
 </div>
 
 {% if not rows %}
-<div class="card" style="margin-top: 1rem; text-align: center; padding: 2.5rem 1rem;">
-  <p class="meta" style="margin: 0; font-size: 0.95rem;">
+<div class="card empty-card">
+  <p class="meta empty-card-lead">
     Noch keine Smartlists angelegt.
   </p>
-  <p class="meta" data-hint="smartlists-leer" style="margin: 0.75rem 0 0;">
+  <p class="meta mt-3 mb-0" data-hint="smartlists-leer">
     Smartlists lassen sich im Dashboard noch nicht anlegen. Filtere in der Zwischenzeit im
     <a href="/tracks">Track-Explorer</a>.
   </p>
 </div>
 {% else %}
-<div class="card" style="margin-top: 1.25rem;">
+<div class="card card-spaced">
   <div class="table-scroll">
     <table class="data-table">
       <thead>
@@ -55,7 +65,7 @@
             {{ row.match_count }}
           </td>
           <td data-label="Aktion">
-            <a href="/smartlists/{{ row.name }}.m3u8" class="btn-page" style="font-size: 0.82rem;" download>M3U8-Export</a>
+            <a href="/smartlists/{{ row.name }}.m3u8" class="btn-page btn-sm" download>M3U8-Export</a>
           </td>
         </tr>
         {% endfor %}

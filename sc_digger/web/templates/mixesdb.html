@@ -16,18 +16,25 @@
   .mixesdb-counts { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.35rem; }
   .mixesdb-count { font-size: 0.82rem; color: var(--text-muted, #9ca3af); }
   .mixesdb-count { font-weight: 500; }
+  .mixesdb-lead { margin: 0.3rem 0 0.9rem; }
+  .mark-present { color: #4ade80; }
+  .mark-missing { color: #f87171; }
+  .mark-open { color: #fbbf24; }
+  .btn-reset { margin-left: 0.5rem; }
+  .mixesdb-setlist-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.6rem; align-items: baseline; }
+  .mixesdb-setlist-title { margin: 0; font-size: 1rem; }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="card">
-  <h1 style="margin: 0;">🎚️ MixesDB-Setlisten</h1>
-  <p class="meta" style="margin: 0.3rem 0 0.9rem;">
+  <h1 class="m-0">🎚️ MixesDB-Setlisten</h1>
+  <p class="meta mixesdb-lead">
     Tracklisten fremder DJ-Sets aus dem Szene-Wiki (Schranz, Hard Techno) — mit Label und
     Katalognummer, also genau das, was Audio-Erkennung bei Promos nicht liefert.
-    Marken: <strong style="color: #4ade80;">✓</strong> in der Sammlung,
-    <strong style="color: #f87171;">✗</strong> fehlt,
-    <strong style="color: #fbbf24;">?</strong> im Wiki nicht benannt.
+    Marken: <strong class="mark-present">✓</strong> in der Sammlung,
+    <strong class="mark-missing">✗</strong> fehlt,
+    <strong class="mark-open">?</strong> im Wiki nicht benannt.
   </p>
   <form class="filter-form" method="get" action="/mixesdb">
     <div class="filter-grid">
@@ -38,24 +45,24 @@
                autocomplete="off" spellcheck="false">
       </div>
     </div>
-    <div style="margin-top: 0.75rem;">
+    <div class="mt-3">
       <button type="submit" class="btn-page">Suchen</button>
       {% if setlist or treffer %}
-      <a href="/mixesdb" class="btn-page" style="margin-left: 0.5rem;">Zurücksetzen</a>
+      <a href="/mixesdb" class="btn-page btn-reset">Zurücksetzen</a>
       {% endif %}
     </div>
   </form>
 </div>
 
 {% if hinweis %}
-<div class="card" style="margin-top: 1rem;">
-  <p class="meta" style="margin: 0;">{{ hinweis }}</p>
+<div class="card mt-4">
+  <p class="meta m-0">{{ hinweis }}</p>
 </div>
 {% endif %}
 
 {% if treffer %}
-<div class="card" style="margin-top: 1rem;">
-  <p class="meta" style="margin: 0;">
+<div class="card mt-4">
+  <p class="meta m-0">
     <strong>{{ treffer | length }}</strong>
     {% if treffer | length == 1 %}Treffer{% else %}Treffer{% endif %} für „{{ q }}"
     (höchstens {{ max_treffer }}) — Seite wählen:
@@ -69,21 +76,21 @@
 {% endif %}
 
 {% if check %}
-<div class="card" style="margin-top: 1rem;">
-  <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.6rem; align-items: baseline;">
+<div class="card mt-4">
+  <div class="mixesdb-setlist-head">
     <div>
-      <h2 style="margin: 0; font-size: 1rem;">
+      <h2 class="mixesdb-setlist-title">
         {{ check.setlist.page }}: {{ zaehler.eintraege }} Einträge,
         {{ zaehler.fehlen }} fehlen, {{ zaehler.vorhanden }} vorhanden,
         {{ zaehler.offen }} offen
       </h2>
     </div>
-    <a href="{{ check.setlist.url }}" class="btn-page" style="font-size: 0.82rem;"
+    <a href="{{ check.setlist.url }}" class="btn-page btn-sm"
        target="_blank" rel="noopener">Auf MixesDB ansehen ↗</a>
   </div>
 
   {% if check.setlist.entries %}
-  <div class="table-scroll" style="margin-top: 0.9rem;">
+  <div class="table-scroll mt-09">
     <table class="data-table">
       <thead>
         <tr>

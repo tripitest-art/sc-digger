@@ -98,16 +98,19 @@
   .result-item.error {
     border-left: 4px solid var(--accent-err);
   }
+  .upload-title { font-size: 1.05rem; color: var(--text-main); }
+  .upload-hint { margin-top: 0.35rem; }
+  .result-msg { margin-left: 0.5rem; }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title" style="margin: 0;">⬆️ Dateien in die Inbox hochladen</h2>
-    <a href="/tracks?status=inbox" class="btn-page" style="font-size: 0.8rem;">📥 Zur Inbox &rarr;</a>
+    <h2 class="card-title m-0">⬆️ Dateien in die Inbox hochladen</h2>
+    <a href="/tracks?status=inbox" class="btn-page fs-80">📥 Zur Inbox &rarr;</a>
   </div>
-  <p class="meta" style="margin-top: 0;">
+  <p class="meta mt-0">
     Audiodateien nach einem Download-Gate (Hypeddit, Droploud, …) oder Kauf hier ablegen.
     Mehrere Dateien können gleichzeitig ausgewählt oder per Drag &amp; Drop abgelegt werden.
     Jede Datei durchläuft automatisch die vollständige Qualitäts- und Mastering-Pipeline:
@@ -123,18 +126,18 @@
     <div id="upload-zone" class="upload-zone" role="button" tabindex="0"
          aria-label="Audiodateien in die Inbox hochladen">
       <span class="upload-icon" aria-hidden="true">📂</span>
-      <strong style="font-size: 1.05rem; color: var(--text-main);">Audiodateien hierher ziehen</strong>
-      <div class="meta" style="font-size: 0.84rem; margin-top: 0.35rem;">
+      <strong class="upload-title">Audiodateien hierher ziehen</strong>
+      <div class="meta fs-84 upload-hint">
         oder klicken zum Auswählen &middot; <span class="mono">wav, aiff, aif, flac, mp3, m4a</span> (Mehrfachauswahl möglich)
       </div>
       <input type="file" id="upload-input" name="files" multiple
-             accept=".wav,.aiff,.aif,.flac,.mp3,.m4a,audio/*" style="display: none;">
+             accept=".wav,.aiff,.aif,.flac,.mp3,.m4a,audio/*" class="d-none">
     </div>
 
     <div class="upload-actions">
       <button type="submit" id="upload-btn">Hochladen &amp; Prüfen</button>
       <span id="file-info" class="meta mono"></span>
-      <p id="upload-status" class="upload-status" role="status" aria-live="polite" style="margin: 0;"></p>
+      <p id="upload-status" class="upload-status m-0" role="status" aria-live="polite"></p>
     </div>
   </form>
 
@@ -150,7 +153,7 @@
       <li class="result-item {% if r.ok %}ok{% elif r.status == 'rejected' %}rejected{% else %}error{% endif %}">
         <div>
           <strong>{{ r.filename }}</strong>
-          <span class="meta" style="margin-left: 0.5rem;">{{ r.message or r.status }}</span>
+          <span class="meta result-msg">{{ r.message or r.status }}</span>
         </div>
         {% if r.bpm %}
         <span class="meta mono">[{{ r.key_camelot }} &middot; {{ r.bpm }} BPM]</span>
