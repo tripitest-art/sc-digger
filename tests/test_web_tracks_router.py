@@ -182,6 +182,7 @@ def test_create_app_behaelt_alle_routen_und_reihenfolge(tmp_path: Path):
         ("GET", "/audit"),
         ("GET", "/api/audit/report"),
         ("GET", "/glossar"),
+        ("GET", "/verlauf"),
         ("GET", "/config"),
         ("GET", "/config/verlauf"),
         ("GET", "/config/{section_id}"),

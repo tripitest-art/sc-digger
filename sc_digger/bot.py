@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from .curator import MAX_CANDIDATES, candidates_file, candidates_from_counts, write_candidates
-from .db import TrackDB
+from .db import TrackDB, log_activity
 from .harmonic import compatible_keys, find_mix_candidates, format_mix_list
 from .heartbeat import STATUS_AUS, STATUS_FEHLER, HeartbeatThread
 from .main import run_link
@@ -863,6 +863,11 @@ def retry_reply(cfg: Config, text: str) -> str:
     with State(state_db_path) as state:
         deleted = state.unmark_rejected(track_id)
     if deleted:
+        track_db_path = (cfg.raw.get("state") or {}).get("track_db_path")
+        if track_db_path and Path(track_db_path).is_file() and os.access(track_db_path, os.W_OK):
+            with TrackDB(track_db_path) as db:
+                log_activity(db.db, "bot", "retry", sc_id=track_id)
+                db.db.commit()
         return (f"Track {track_id} zurückgesetzt und aus der Quarantäne freigegeben – "
                 "wird beim nächsten Suchlauf neu geprüft.")
     return f"Track {track_id} ist nicht in der Quarantäne."
@@ -893,6 +898,14 @@ def _store_match_override(cfg: Config, sc_id: int, note: str, override_type: str
         return "Track-DB nicht konfiguriert."
     with TrackDB(db_path) as db:
         db.set_match_override(sc_id, override_type, note=note)
+        log_activity(
+            db.db,
+            "bot",
+            f"match_override:{override_type}",
+            sc_id=sc_id,
+            detail=note or None,
+        )
+        db.db.commit()
     return None
 
 
@@ -1229,6 +1242,8 @@ def handle_callback(cfg: Config, cq: dict) -> None:
         try:
             with TrackDB(cfg["state"]["track_db_path"]) as db:
                 db.set_sc_feedback(sc_id, value)
+                log_activity(db.db, "bot", "feedback", sc_id=sc_id, detail=value)
+                db.db.commit()
         except Exception as e:
             log.warning("Fehler beim Speichern des Feedbacks fuer Track %s: %s", sc_id, e)
             if cq_id:

@@ -1471,7 +1471,11 @@ def query_rejected_tracks(
     return {"total": total, "items": items}
 
 
-def retry_quarantined_track(state_db_path: str | Path, track_id: int) -> bool:
+def retry_quarantined_track(
+    state_db_path: str | Path,
+    track_id: int,
+    track_db_path: str | Path | None = None,
+) -> bool:
     """Gibt einen Track aus der Quarantäne frei (wie Bot-Befehl ``/retry <id>``).
 
     Entfernt den Eintrag über ``State.unmark_rejected`` aus ``rejected`` und vorsorglich
@@ -1484,9 +1488,16 @@ def retry_quarantined_track(state_db_path: str | Path, track_id: int) -> bool:
         return False
     try:
         with State(state_path) as state:
-            return state.unmark_rejected(int(track_id))
+            removed = state.unmark_rejected(int(track_id))
     except (sqlite3.Error, OSError, TypeError, ValueError):
         return False
+    if removed and track_db_path:
+        t_path = Path(track_db_path)
+        if t_path.is_file():
+            with TrackDB(t_path) as db:
+                log_activity(db.db, "web", "retry", sc_id=int(track_id))
+                db.db.commit()
+    return removed
 
 
 # --------------------------------------------------------------- Job-Queue (Issue #330)
