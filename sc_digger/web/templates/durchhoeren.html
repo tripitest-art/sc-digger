@@ -3,13 +3,56 @@
 
 {% block title %}Durchhören – sc-digger{% endblock %}
 
+{% block extra_head %}
+<style>
+  .dh-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 0.75rem;
+  }
+  .dh-title { margin: 0; font-size: 1.3rem; }
+  .dh-audio-wrap { text-align: center; margin-bottom: 1rem; }
+  .dh-audio { width: 100%; max-width: 480px; }
+  .dh-preview-hint { text-align: center; margin-bottom: 1rem; }
+  .dh-card-box {
+    background-color: var(--bg-card-subtle);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 2rem;
+    margin-bottom: 1.5rem;
+    text-align: center;
+  }
+  .dh-artist { font-size: 1.1rem; margin-bottom: 0.5rem; font-weight: 500; }
+  .dh-track-title { margin: 0.5rem 0 1rem; font-size: 2rem; font-weight: 700; word-break: break-word; }
+  .dh-sc-link { margin-top: 1rem; font-size: 0.9rem; }
+  .durchhoeren-actions { display: flex; justify-content: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+  .dh-action-btn { font-size: 1rem; padding: 0.6rem 1.2rem; }
+  .dh-nav { display: flex; justify-content: center; gap: 1rem; margin-top: 0.75rem; }
+  .dh-finished { text-align: center; padding: 3rem 1rem; }
+  .dh-finished-title { font-size: 1.5rem; font-weight: 600; margin-bottom: 0.5rem; }
+  .dh-finished-desc { margin-bottom: 1.5rem; }
+  .dh-shortcuts {
+    margin-top: 2rem;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 0.75rem;
+    text-align: center;
+    font-size: 0.8rem;
+  }
+  .dh-empty { text-align: center; padding: 3rem 1rem; }
+  .dh-empty-title { font-size: 1.4rem; font-weight: 600; margin-bottom: 0.5rem; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="card" id="durchhoeren">
   {% if items %}
-  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.75rem;">
+  <div class="dh-head">
     <div>
-      <h1 style="margin: 0; font-size: 1.3rem;">Durchhör-Modus</h1>
-      <p class="meta" style="margin: 0.25rem 0 0;">
+      <h1 class="dh-title">Durchhör-Modus</h1>
+      <p class="meta mt-1 mb-0">
         Vorschlag <span id="fortschritt">1 von {{ items|length }}</span>
       </p>
     </div>
@@ -19,12 +62,12 @@
   </div>
 
   {% if preview_on %}
-  <div style="text-align: center; margin-bottom: 1rem;">
-    <audio id="durchhoeren-audio" preload="auto" controls style="width: 100%; max-width: 480px;"></audio>
-    <audio id="durchhoeren-preload" preload="auto" style="display: none;"></audio>
+  <div class="dh-audio-wrap">
+    <audio id="durchhoeren-audio" preload="auto" controls class="dh-audio"></audio>
+    <audio id="durchhoeren-preload" preload="auto" class="d-none"></audio>
   </div>
   {% else %}
-  <p class="meta" data-hint="preview-aus" style="text-align: center; margin-bottom: 1rem;">
+  <p class="meta dh-preview-hint" data-hint="preview-aus">
     Hörproben sind aus.
     {% if editor_available %}Einschalten unter <a href="/config/web-dashboard">Einstellungen &rarr; Web-Dashboard</a>.
     {% else %}Einschalten über den Schlüssel <code>web.stream_preview</code> in der Konfiguration.{% endif %}
@@ -33,43 +76,42 @@
 
   <div id="durchhoeren-cards">
     {% for item in items %}
-    <div class="durchhoeren-card"
+    <div class="durchhoeren-card{% if not loop.first %} d-none{% endif %}"
          id="card-{{ loop.index0 }}"
          data-sc-id="{{ item.sc_id }}"
          data-artist="{{ item.artist or '' }}"
          data-title="{{ item.title }}"
-         data-index="{{ loop.index0 }}"
-         {% if not loop.first %}style="display: none;"{% endif %}>
-      <div style="background-color: var(--bg-card-subtle); border: 1px solid var(--border); border-radius: 8px; padding: 2rem; margin-bottom: 1.5rem; text-align: center;">
-        <div class="meta" style="font-size: 1.1rem; margin-bottom: 0.5rem; font-weight: 500;">
+         data-index="{{ loop.index0 }}">
+      <div class="dh-card-box">
+        <div class="meta dh-artist">
           {{ item.artist or "—" }}
         </div>
-        <h2 style="margin: 0.5rem 0 1rem; font-size: 2rem; font-weight: 700; word-break: break-word;">
+        <h2 class="dh-track-title">
           {{ item.title }}
         </h2>
         {% if item.url %}
-        <div class="meta" style="margin-top: 1rem; font-size: 0.9rem;">
+        <div class="meta dh-sc-link">
           <a href="{{ item.url }}" target="_blank" rel="noopener">Auf SoundCloud öffnen</a>
         </div>
         {% endif %}
       </div>
 
-      <div class="durchhoeren-actions" data-feedback-cell data-sc-id="{{ item.sc_id }}" style="display: flex; justify-content: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem;">
-        <button type="button" class="btn-page feedback-btn" data-value="like" onclick="rateTrack('like')" style="font-size: 1rem; padding: 0.6rem 1.2rem;">
+      <div class="durchhoeren-actions" data-feedback-cell data-sc-id="{{ item.sc_id }}">
+        <button type="button" class="btn-page feedback-btn dh-action-btn" data-value="like" onclick="rateTrack('like')">
           {{ icon("like", 18) }} [1] Gefällt mir
         </button>
-        <button type="button" class="btn-page feedback-btn" data-value="dislike" onclick="rateTrack('dislike')" style="font-size: 1rem; padding: 0.6rem 1.2rem;">
+        <button type="button" class="btn-page feedback-btn dh-action-btn" data-value="dislike" onclick="rateTrack('dislike')">
           {{ icon("dislike", 18) }} [2] Passt nicht
         </button>
-        <button type="button" class="btn-page feedback-btn" data-value="later" onclick="rateTrack('later')" style="font-size: 1rem; padding: 0.6rem 1.2rem;">
+        <button type="button" class="btn-page feedback-btn dh-action-btn" data-value="later" onclick="rateTrack('later')">
           {{ icon("later", 18) }} [3] Später
         </button>
-        <a href="/track/sc/{{ item.sc_id }}" class="btn-page" id="detail-link-{{ loop.index0 }}" style="font-size: 1rem; padding: 0.6rem 1.2rem;">
+        <a href="/track/sc/{{ item.sc_id }}" class="btn-page dh-action-btn" id="detail-link-{{ loop.index0 }}">
           Details [Enter] &rarr;
         </a>
       </div>
 
-      <div style="display: flex; justify-content: center; gap: 1rem; margin-top: 0.75rem;">
+      <div class="dh-nav">
         <button type="button" class="btn-page btn-xs" onclick="prevTrack()" title="Vorheriger (k / &uarr;)">&uarr; Zurück (k)</button>
         <button type="button" class="btn-page btn-xs" onclick="nextTrack()" title="Nächster (j / &darr;)">&darr; Weiter (j)</button>
       </div>
@@ -77,19 +119,19 @@
     {% endfor %}
   </div>
 
-  <div id="durchhoeren-finished" style="display: none; text-align: center; padding: 3rem 1rem;">
-    <p style="font-size: 1.5rem; font-weight: 600; margin-bottom: 0.5rem;">durchgehört — danke</p>
-    <p class="meta" style="margin-bottom: 1.5rem;">Alle offenen Vorschläge dieser Runde wurden durchgehört.</p>
+  <div id="durchhoeren-finished" class="d-none dh-finished">
+    <p class="dh-finished-title">durchgehört — danke</p>
+    <p class="meta dh-finished-desc">Alle offenen Vorschläge dieser Runde wurden durchgehört.</p>
     <a href="/digest" class="btn-page">&larr; Zurück zum Digest</a>
   </div>
 
-  <div class="meta" style="margin-top: 2rem; border-top: 1px solid var(--border-subtle); padding-top: 0.75rem; text-align: center; font-size: 0.8rem;">
+  <div class="meta dh-shortcuts">
     Tastatursteuerung: <code>1</code> Like &middot; <code>2</code> Dislike &middot; <code>3</code> Später &middot; <code>&darr;</code> / <code>j</code> Weiter &middot; <code>&uarr;</code> / <code>k</code> Zurück &middot; <code>Leertaste</code> Abspielen/Pause &middot; <code>Enter</code> Details
   </div>
   {% else %}
-  <div class="empty-state" style="text-align: center; padding: 3rem 1rem;">
-    <p style="font-size: 1.4rem; font-weight: 600; margin-bottom: 0.5rem;">nichts durchzuhören</p>
-    <p class="meta" style="margin-bottom: 1.5rem;">Aktuell gibt es keine offenen, unbewerteten Vorschläge im Digest.</p>
+  <div class="empty-state dh-empty">
+    <p class="dh-empty-title">nichts durchzuhören</p>
+    <p class="meta dh-finished-desc">Aktuell gibt es keine offenen, unbewerteten Vorschläge im Digest.</p>
     <a href="/digest" class="btn-page">&larr; Zurück zum Digest</a>
   </div>
   {% endif %}

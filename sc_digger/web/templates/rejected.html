@@ -34,6 +34,11 @@
     color: var(--accent-ok);
     font-weight: 600;
   }
+  .card-lead { margin-top: 0.6rem; margin-bottom: 0; }
+  .btn-sc-mini { padding: 0.15rem 0.45rem; font-size: 0.72rem; }
+  .uploader-meta { font-size: 0.78rem; margin-top: 0.1rem; }
+  .cutoff-meta { font-size: 0.76rem; margin-top: 0.25rem; }
+  .rejected-date { white-space: nowrap; font-size: 0.78rem; }
 </style>
 {% endblock %}
 
@@ -41,16 +46,16 @@
 <div class="card">
   <div class="rejected-toolbar">
     <div>
-      <h1 style="margin: 0;">⚠️ Quarantäne</h1>
-      <p class="meta" style="margin: 0.25rem 0 0;">
+      <h1 class="m-0">⚠️ Quarantäne</h1>
+      <p class="meta mt-1 mb-0">
         Downloads in Quarantäne nach der Qualitätsprüfung &middot;
         <strong>{{ total }}</strong> Treffer
         {% if total_pages > 1 %}&middot; Seite {{ page }} von {{ total_pages }}{% endif %}
       </p>
     </div>
-    <a href="/tracks" class="btn-page" style="font-size: 0.82rem;">&larr; Zum Track-Explorer</a>
+    <a href="/tracks" class="btn-page btn-sm">&larr; Zum Track-Explorer</a>
   </div>
-  <p class="meta" style="margin-top: 0.6rem; margin-bottom: 0;">
+  <p class="meta card-lead">
     Diese Tracks wurden nicht in <code>seen</code> abgelegt, damit eine falsche
     Qualitätsprüfung sie nicht dauerhaft verliert. 🔄 <strong>Wiederholen / Freigeben</strong>
     hebt die Blockade auf (wie Bot-Befehl <code>/retry &lt;id&gt;</code>): der Track wird beim
@@ -60,8 +65,8 @@
 
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title" style="margin: 0;">Filter &amp; Schnellwahl</h2>
-    <div class="quick-chips" style="margin-bottom: 0;">
+    <h2 class="card-title m-0">Filter &amp; Schnellwahl</h2>
+    <div class="quick-chips mb-0">
       <a href="/rejected" class="quick-chip {% if not filters.q %}active{% endif %}">Alle</a>
       <a href="/rejected?q=Spektrum" class="quick-chip {% if filters.q == 'Spektrum' %}active{% endif %}">📉 Spektrum / Fake</a>
       <a href="/rejected?q=Clipping" class="quick-chip {% if filters.q == 'Clipping' %}active{% endif %}">🔊 Clipping / Brickwall</a>
@@ -85,7 +90,7 @@
 
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title" style="margin: 0;">Tracks in Quarantäne</h2>
+    <h2 class="card-title m-0">Tracks in Quarantäne</h2>
   </div>
   <div class="table-scroll">
   <table>
@@ -106,24 +111,24 @@
           {# Nur http/https verlinken: die URL stammt aus fremden Feeds. #}
           {% set sc_href = item.url if item.url and (item.url.startswith("http://") or item.url.startswith("https://")) else "" %}
           {% if sc_href %}
-          <div style="margin-top: 0.2rem;"><a href="{{ sc_href }}" target="_blank" rel="noopener noreferrer" class="btn-page" style="padding: 0.15rem 0.45rem; font-size: 0.72rem;">SoundCloud ↗</a></div>
+          <div class="mt-02"><a href="{{ sc_href }}" target="_blank" rel="noopener noreferrer" class="btn-page btn-sc-mini">SoundCloud ↗</a></div>
           {% endif %}
         </td>
         <td>
           {# rejected.id ist die SoundCloud-ID; query_rejected_tracks liefert kein sc_id-Feld. #}
           {% set _ = item.update({"sc_id": item.id}) if not item.sc_id else None %}
           <strong>{% if item.sc_id %}<a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.title or "—" }}</a>{% else %}{{ item.title or "—" }}{% endif %}</strong>
-          <div class="meta" style="font-size: 0.78rem; margin-top: 0.1rem;">{% if item.sc_id %}<a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.artist or "Uploader unbekannt" }}</a>{% else %}{{ item.artist or "Uploader unbekannt" }}{% endif %}</div>
+          <div class="meta uploader-meta">{% if item.sc_id %}<a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.artist or "Uploader unbekannt" }}</a>{% else %}{{ item.artist or "Uploader unbekannt" }}{% endif %}</div>
         </td>
         <td>
           <span class="badge badge-err">{{ item.reason or "—" }}</span>
           {% if item.cutoff_hz is not none %}
-          <div class="mono meta" style="font-size: 0.76rem; margin-top: 0.25rem;">
+          <div class="mono meta cutoff-meta">
             Cutoff: {{ (item.cutoff_hz / 1000) | round(1) }} kHz ({{ item.cutoff_hz | round(0) | int }} Hz)
           </div>
           {% endif %}
         </td>
-        <td class="mono meta" style="white-space: nowrap; font-size: 0.78rem;">
+        <td class="mono meta rejected-date">
           {{ item.rejected_at | localtime }}
         </td>
         <td>

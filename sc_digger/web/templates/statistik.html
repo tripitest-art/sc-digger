@@ -2,36 +2,57 @@
 
 {% block title %}Statistik – sc-digger{% endblock %}
 
+{% block extra_head %}
+<style>
+  .stat-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; }
+  .stat-window { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 1rem; }
+  .stat-window-lbl { margin-right: 0.25rem; }
+  .stat-custom-form { display: inline-flex; align-items: center; gap: 0.35rem; margin-left: 0.5rem; }
+  .stat-custom-input {
+    width: 70px;
+    padding: 0.25rem 0.4rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 0.84rem;
+  }
+  .stat-grid-spaced { margin-top: 1.25rem; }
+  .stat-subhead { font-size: 0.95rem; margin: 1.25rem 0 0.5rem; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="card">
-  <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;">
+  <div class="stat-head">
     <div>
-      <h1 style="margin: 0;">📊 Statistik &amp; Trend-Radar ({{ daten.days }} Tage)</h1>
-      <p class="meta" style="margin: 0.25rem 0 0;">
+      <h1 class="m-0">📊 Statistik &amp; Trend-Radar ({{ daten.days }} Tage)</h1>
+      <p class="meta mt-1 mb-0">
         Pipeline-Funnel und Engagement-Trends über {{ daten.days }} Tage
       </p>
     </div>
-    <div style="display: flex; gap: 0.6rem;">
-      <a href="/" class="btn-page" style="font-size: 0.82rem;">&larr; Zurück zum Status</a>
+    <div class="flex-wrap-gap">
+      <a href="/" class="btn-page btn-sm">&larr; Zurück zum Status</a>
     </div>
   </div>
 
-  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 1rem;">
-    <span class="meta" style="margin-right: 0.25rem;">Zeitfenster:</span>
+  <div class="stat-window">
+    <span class="meta stat-window-lbl">Zeitfenster:</span>
     <a href="/statistik?days=7" class="btn-page {% if daten.days == 7 %}active{% endif %}">7 Tage</a>
     <a href="/statistik?days=14" class="btn-page {% if daten.days == 14 %}active{% endif %}">14 Tage</a>
     <a href="/statistik?days=30" class="btn-page {% if daten.days == 30 %}active{% endif %}">30 Tage</a>
     <a href="/statistik?days=90" class="btn-page {% if daten.days == 90 %}active{% endif %}">90 Tage</a>
     <a href="/statistik?days=365" class="btn-page {% if daten.days == 365 %}active{% endif %}">365 Tage</a>
-    <form method="get" action="/statistik" style="display: inline-flex; align-items: center; gap: 0.35rem; margin-left: 0.5rem;">
-      <label for="custom-days" class="meta" style="font-size: 0.82rem;">Eigene Tage:</label>
-      <input type="number" id="custom-days" name="days" min="1" max="365" value="{{ daten.days }}" style="width: 70px; padding: 0.25rem 0.4rem; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-main); font-family: var(--font-mono); font-size: 0.84rem;">
-      <button type="submit" class="btn-page" style="font-size: 0.82rem;">Anwenden</button>
+    <form method="get" action="/statistik" class="stat-custom-form">
+      <label for="custom-days" class="meta btn-sm">Eigene Tage:</label>
+      <input type="number" id="custom-days" name="days" min="1" max="365" value="{{ daten.days }}" class="stat-custom-input">
+      <button type="submit" class="btn-page btn-sm">Anwenden</button>
     </form>
   </div>
 </div>
 
-<div class="grid-cards" style="margin-top: 1.25rem;">
+<div class="grid-cards stat-grid-spaced">
   <!-- Pipeline Funnel -->
   <div class="card">
     <div class="card-header">
@@ -62,7 +83,7 @@
     </ul>
 
     {% if daten.funnel.top_artists %}
-    <h3 style="font-size: 0.95rem; margin: 1.25rem 0 0.5rem;">Top Artists in Inbox</h3>
+    <h3 class="stat-subhead">Top Artists in Inbox</h3>
     <ul class="stat-kv-list">
       {% for artist, count in daten.funnel.top_artists %}
       <li class="stat-kv-row">
@@ -81,7 +102,7 @@
       <span class="badge badge-ok">Engagement</span>
     </div>
     {% if not daten.trends.artists %}
-    <p class="meta" style="margin: 0.5rem 0 0;">Keine Artist-Trends im Zeitraum erkannt.</p>
+    <p class="meta mt-2 mb-0">Keine Artist-Trends im Zeitraum erkannt.</p>
     {% else %}
     <div class="table-scroll">
       <table class="data-table">
@@ -113,7 +134,7 @@
       <span class="badge badge-primary">Tracks</span>
     </div>
     {% if not daten.trends.tracks %}
-    <p class="meta" style="margin: 0.5rem 0 0;">Keine Track-Trends im Zeitraum erkannt.</p>
+    <p class="meta mt-2 mb-0">Keine Track-Trends im Zeitraum erkannt.</p>
     {% else %}
     <div class="table-scroll">
       <table class="data-table">
@@ -147,7 +168,7 @@
       <span class="badge badge-info">Tags</span>
     </div>
     {% if not daten.trends.tags %}
-    <p class="meta" style="margin: 0.5rem 0 0;">Keine Tag-Trends im Zeitraum erkannt.</p>
+    <p class="meta mt-2 mb-0">Keine Tag-Trends im Zeitraum erkannt.</p>
     {% else %}
     <div class="table-scroll">
       <table class="data-table">

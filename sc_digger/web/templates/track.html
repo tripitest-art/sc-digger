@@ -79,14 +79,18 @@
     margin: 0.8rem 0 0;
     font-size: 0.85rem;
   }
+  .track-subtitle {
+    margin: 0.4rem 0 0;
+    color: var(--text-muted);
+  }
 </style>
 {% endblock %}
 
 {% block content %}
 {% if life %}
 <div class="card">
-  <h1 style="margin: 0;">{% if life.artist %}{{ life.artist }} – {% endif %}{{ life.title }}</h1>
-  <p style="margin: 0.4rem 0 0; color: var(--text-muted);">
+  <h1 class="m-0">{% if life.artist %}{{ life.artist }} – {% endif %}{{ life.title }}</h1>
+  <p class="track-subtitle">
     SoundCloud-ID {{ life.sc_id }}
     {% set sc_link = safe_link(life.url) %}
     {% if sc_link %} · <a href="{{ sc_link }}" target="_blank" rel="noopener">Auf SoundCloud öffnen</a>{% endif %}
@@ -102,7 +106,7 @@
 
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title" style="margin: 0;">Lebenslauf</h2>
+    <h2 class="card-title m-0">Lebenslauf</h2>
   </div>
   <ol class="life" aria-label="Lebenslauf des Tracks">
     {% for step in life.steps %}
@@ -243,7 +247,7 @@
 </script>
 {% else %}
 <div class="card">
-  <h1 style="margin: 0;">Track unbekannt</h1>
+  <h1 class="m-0">Track unbekannt</h1>
   <p>Zur SoundCloud-ID {{ sc_id }} gibt es keinen Eintrag – weder im Digest noch in Quarantäne,
     Kaufliste oder Track-DB.</p>
   <p><a href="/digest">Zum Digest</a></p>

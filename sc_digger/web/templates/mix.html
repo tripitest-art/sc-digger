@@ -90,47 +90,60 @@
   .camelot-btn.compatible {
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);
   }
+  .mix-promo-card {
+    margin-bottom: 1rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .mix-promo-title { font-size: 0.95rem; }
+  .mix-promo-desc { margin: 0.2rem 0 0; }
+  .mix-guide-toggle { margin-top: 0.75rem; margin-bottom: 0.85rem; }
+  .mix-guide-title { font-weight: 600; color: var(--text-main); margin-bottom: 0.35rem; }
+  .mix-guide-list { margin: 0.25rem 0 0.5rem 1.25rem; padding: 0; }
+  .camelot-compat-hint { text-transform: none; color: #93c5fd; }
+  .mix-spaced { margin-top: 1.25rem; }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="card" style="margin-bottom: 1rem; display: flex; flex-wrap: wrap; gap: 0.6rem;
-     align-items: center; justify-content: space-between;">
+<div class="card mix-promo-card">
   <div>
-    <strong style="font-size: 0.95rem;">Fremde Sets auseinandernehmen?</strong>
-    <p class="meta" style="margin: 0.2rem 0 0;">
+    <strong class="mix-promo-title">Fremde Sets auseinandernehmen?</strong>
+    <p class="meta mix-promo-desc">
       MixesDB-Setlisten lesen und mit der Sammlung abgleichen — inklusive Promos und Edits,
       die keine Audio-Erkennung findet.
     </p>
   </div>
-  <a href="/mixesdb" class="btn-page" style="font-size: 0.82rem;">MixesDB-Setlisten &rarr;</a>
+  <a href="/mixesdb" class="btn-page btn-sm">MixesDB-Setlisten &rarr;</a>
 </div>
 
-<div class="card" style="margin-bottom: 1rem; display: flex; flex-wrap: wrap; gap: 0.6rem;
-     align-items: center; justify-content: space-between;">
+<div class="card mix-promo-card">
   <div>
-    <strong style="font-size: 0.95rem;">Smartlists &amp; M3U8-Export</strong>
-    <p class="meta" style="margin: 0.2rem 0 0;">
+    <strong class="mix-promo-title">Smartlists &amp; M3U8-Export</strong>
+    <p class="meta mix-promo-desc">
       Gespeicherte Regellisten der Sammlung nach BPM, Tonart, Energie und Tags als M3U8 exportieren.
     </p>
   </div>
-  <a href="/smartlists" class="btn-page" style="font-size: 0.82rem;">Smartlists &rarr;</a>
+  <a href="/smartlists" class="btn-page btn-sm">Smartlists &rarr;</a>
 </div>
 
 <div class="card" id="mix-finder">
   <div class="card-header">
-    <h2 class="card-title" style="margin: 0;">🧭 Passende Tracks</h2>
+    <h2 class="card-title m-0">🧭 Passende Tracks</h2>
     <span class="badge badge-info">Camelot-Wheel</span>
   </div>
-  <p class="meta" style="margin-top: 0;">
+  <p class="meta mt-0">
     Harmoniös passende Tracks aus der Sammlung: gleiche Tonart oder Nachbar im Camelot-Rad
     innerhalb der BPM-Toleranz. Rein lesend, die Sammlung bleibt unberührt.
   </p>
-  <details class="info-toggle" style="margin-top: 0.75rem; margin-bottom: 0.85rem;">
+  <details class="info-toggle mix-guide-toggle">
     <summary>ℹ️ DJ-Guide: Camelot-Rad &amp; Harmonische Übergänge</summary>
     <div class="info-toggle-content">
-      <div style="font-weight: 600; color: var(--text-main); margin-bottom: 0.35rem;">Harmonisches Mixing im Überblick:</div>
-      <ul style="margin: 0.25rem 0 0.5rem 1.25rem; padding: 0;">
+      <div class="mix-guide-title">Harmonisches Mixing im Überblick:</div>
+      <ul class="mix-guide-list">
         <li><strong>Gleiche Tonart (z. B. 8A &rarr; 8A):</strong> Maximale klangliche Harmonie, ideal für langes Layering und fließende Übergänge.</li>
         <li><strong>Nachbar-Stufen (&plusmn;1 Stunde, z. B. 8A &rarr; 7A oder 9A):</strong> Sanfter Energie- und Stimmungswechsel ohne Disharmonie.</li>
         <li><strong>Dur/Moll-Wechsel (z. B. 8A &harr; 8B):</strong> Wechsel zwischen Moll (A) und relativer Dur (B) für musikalische Dramaturgie.</li>
@@ -143,7 +156,7 @@
   <div class="camelot-picker">
     <div class="camelot-picker-label">
       <span>Camelot-Rad Schnellwahl (Klick übernimmt Tonart)</span>
-      <span id="camelot-compat-hint" class="mono" style="text-transform: none; color: #93c5fd;"></span>
+      <span id="camelot-compat-hint" class="mono camelot-compat-hint"></span>
     </div>
     <div class="table-scroll">
       <div class="camelot-row">
@@ -199,12 +212,12 @@
   </form>
 
   {% if error %}
-  <div class="alert-box warn" style="margin-top: 1.25rem;">{{ error }}</div>
+  <div class="alert-box warn mix-spaced">{{ error }}</div>
   {% endif %}
 
   {% if searched and not error %}
     {% if candidates %}
-    <p class="meta" style="margin-top: 1.25rem;">
+    <p class="meta mix-spaced">
       {{ candidates|length }} Treffer für <span class="camelot-pill" data-camelot="{{ key | upper }}">{{ key }}</span>
       bei {{ bpm }} BPM (±{{ tol or '3' }}).
     </p>
@@ -222,7 +235,7 @@
       <tbody>
         {% for c in candidates %}
         <tr>
-          <td style="font-weight: 600;">{{ c.artist or "—" }}</td>
+          <td class="fw-600">{{ c.artist or "—" }}</td>
           <td><strong>{{ c.title or "—" }}</strong></td>
           <td class="mono">{{ "%.1f"|format(c.bpm) if c.bpm is not none else "—" }}</td>
           <td class="mono">
@@ -230,19 +243,19 @@
             <span class="camelot-pill" data-camelot="{{ c.key_camelot }}">{{ c.key_camelot }}</span>
             {% else %}—{% endif %}
           </td>
-          <td class="mono" style="font-size: 0.78rem; color: var(--text-dim);">{{ c.path }}</td>
+          <td class="mono meta-sm text-dim">{{ c.path }}</td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
     </div>
     {% else %}
-    <p class="meta" style="margin-top: 1.25rem;">
+    <p class="meta mix-spaced">
       Keine passenden Tracks in der Sammlung gefunden.
     </p>
     {% endif %}
   {% elif not searched %}
-  <p class="meta" style="margin-top: 1.25rem;">
+  <p class="meta mix-spaced">
     Camelot-Key (z. B. <span class="mono">8A</span>) und Ziel-BPM eingeben, um harmonisch
     passende Tracks aus der Sammlung zu finden.
   </p>
@@ -251,10 +264,10 @@
 
 <div class="card" id="set-builder">
   <div class="card-header">
-    <h2 class="card-title" style="margin: 0;">🎛️ Harmonischer Set-Builder</h2>
+    <h2 class="card-title m-0">🎛️ Harmonischer Set-Builder</h2>
     <span class="badge badge-purple">Auto-Routing &middot; M3U8</span>
   </div>
-  <p class="meta" style="margin-top: 0;">
+  <p class="meta mt-0">
     Tracks aus Sammlung oder Inbox zu einer harmonisch laufenden Kette sortieren: gleicher
     oder benachbarter Camelot-Key, kleine BPM-Schritte. Wo kein direkter Übergang passt,
     setzt der Builder eine sichtbare Segmentgrenze statt eines unharmonischen Sprungs.
@@ -295,10 +308,10 @@
 
 <div class="card" id="scan">
   <div class="card-header">
-    <h2 class="card-title" style="margin: 0;">🔗 SoundCloud-Link prüfen</h2>
+    <h2 class="card-title m-0">🔗 SoundCloud-Link prüfen</h2>
     <span class="badge badge-muted">Read-Only Scanner</span>
   </div>
-  <p class="meta" style="margin-top: 0;">
+  <p class="meta mt-0">
     Track-Link → Track-Station, Playlist-Link → enthaltene Tracks. Rein lesend: nichts wird
     geladen oder verschickt, der Link erscheint nicht in der seen-Datenbank.
   </p>

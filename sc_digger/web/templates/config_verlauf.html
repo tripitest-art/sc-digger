@@ -3,14 +3,24 @@
 {% block title %}Konfigurationsverlauf – sc-digger{% endblock %}
 {% block nav_config %}active{% endblock %}
 
+{% block extra_head %}
+<style>
+  .verlauf-head { display: flex; justify-content: space-between; align-items: center; }
+  .verlauf-title { margin: 0; font-size: 1.5rem; }
+  .verlauf-back { font-size: 0.9rem; }
+  .text-right { text-align: right; }
+  .btn-restore { padding: 0.3rem 0.75rem; font-size: 0.85rem; cursor: pointer; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="card">
-  <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+  <div class="card-header verlauf-head">
     <div>
-      <h1 style="margin: 0; font-size: 1.5rem;">Verlauf der Konfigurationsänderungen</h1>
-      <p class="help" style="margin: 0.25rem 0 0 0;">Frühere Sicherungen der lokalen Override-Datei (<code>config.local.yaml</code>) wiederherstellen.</p>
+      <h1 class="verlauf-title">Verlauf der Konfigurationsänderungen</h1>
+      <p class="help mt-1 mb-0">Frühere Sicherungen der lokalen Override-Datei (<code>config.local.yaml</code>) wiederherstellen.</p>
     </div>
-    <a href="/config" style="font-size: 0.9rem;">&larr; Zurück zum Editor</a>
+    <a href="/config" class="verlauf-back">&larr; Zurück zum Editor</a>
   </div>
 </div>
 
@@ -23,17 +33,17 @@
           <th>Sicherungsdatei</th>
           <th>Zeitpunkt</th>
           <th>Größe</th>
-          <th style="text-align: right;">Aktion</th>
+          <th class="text-right">Aktion</th>
         </tr>
       </thead>
       <tbody>
         {% for b in backups %}
         <tr>
-          <td class="mono" style="font-weight: 600;">{{ b.name }}</td>
+          <td class="mono fw-600">{{ b.name }}</td>
           <td>{{ b.formatted_time }}</td>
           <td class="mono">{{ b.size }} Bytes</td>
-          <td style="text-align: right;">
-            <button type="button" class="btn-restore" data-backup="{{ b.name }}" style="padding: 0.3rem 0.75rem; font-size: 0.85rem; cursor: pointer;">Wiederherstellen</button>
+          <td class="text-right">
+            <button type="button" class="btn-restore" data-backup="{{ b.name }}">Wiederherstellen</button>
           </td>
         </tr>
         {% endfor %}

@@ -26,6 +26,11 @@
   }
   .done-toggle:disabled { opacity: 0.5; cursor: wait; }
   #done-status { min-height: 1.2em; margin: 0.5rem 0 0; }
+  .card-lead { margin-top: 0.6rem; margin-bottom: 0; }
+  .col-nowrap { white-space: nowrap; }
+  .btn-purchase { padding: 0.22rem 0.6rem; font-size: 0.76rem; border-color: rgba(139, 92, 246, 0.4); }
+  .watch-available { font-weight: 600; color: var(--color-success, #10b981); }
+  .watch-empty { text-align: center; padding: 1.5rem; }
 </style>
 {% endblock %}
 
@@ -41,7 +46,7 @@
       </p>
     </div>
   </div>
-  <p class="meta mt-2 mb-0">
+  <p class="meta card-lead">
     Direkt zum Kauf springen oder bewerten: 👍 landet im Reputations-Scoring,
     ⏳ merkt den Track vor, 👎 sortiert ihn aus. Die Bewertung wirkt sofort, ohne Neuladen.
   </p>
@@ -105,19 +110,19 @@
       <tr class="{% if item.done_at %}is-done{% endif %}" data-sc-id="{{ item.sc_id }}">
         <td class="fw-600">{% if item.sc_id %}<a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.artist or "—" }}</a>{% else %}{{ item.artist or "—" }}{% endif %}</td>
         <td><strong>{% if item.sc_id %}<a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.title }}</a>{% else %}{{ item.title }}{% endif %}</strong></td>
-        <td style="white-space: nowrap;">
+        <td class="col-nowrap">
           {# Nur http/https verlinken: purchase_url stammt aus fremden Feeds. #}
           {% set purchase_href = item.purchase_url if item.purchase_url and (item.purchase_url.startswith("http://") or item.purchase_url.startswith("https://")) else "" %}
           {% if purchase_href %}
           <a href="{{ purchase_href }}" target="_blank" rel="noopener"
-             class="btn-page" style="padding: 0.22rem 0.6rem; font-size: 0.76rem; border-color: rgba(139, 92, 246, 0.4);">
+             class="btn-page btn-purchase">
             🛒 {{ item.purchase_title or "Kaufen" }} ↗
           </a>
           {% else %}
           <span class="meta">—</span>
           {% endif %}
         </td>
-        <td class="mono meta" style="white-space: nowrap; font-size: 0.78rem;">
+        <td class="mono meta-sm col-nowrap">
           {{ item.last_seen[:16] if item.last_seen else "—" }}
         </td>
         <td>
@@ -185,7 +190,7 @@
         Überwachte 👍-Stream-Tracks ohne Original &middot;
         <strong>{{ (watched_items or [])|length }}</strong> Tracks überwacht
         {% if watched_available_count and watched_available_count > 0 %}
-          &middot; <strong style="color: var(--color-success, #10b981);">{{ watched_available_count }} jetzt verfügbar</strong>
+          &middot; <strong class="watch-available">{{ watched_available_count }} jetzt verfügbar</strong>
         {% endif %}
       </p>
     </div>
@@ -208,22 +213,22 @@
         <td><strong>{{ w.title or ("Track #" ~ w.sc_id) }}</strong></td>
         <td>
           {% if w.is_available %}
-          <span style="font-weight: 600; color: var(--color-success, #10b981);">Jetzt verfügbar</span>
+          <span class="watch-available">Jetzt verfügbar</span>
           {% if w.available_at %}
-          <span class="meta mono" style="font-size: 0.78rem;">({{ w.available_at | localtime }})</span>
+          <span class="meta-sm mono">({{ w.available_at | localtime }})</span>
           {% endif %}
           {% else %}
           <span class="meta">Warten</span>
           {% endif %}
         </td>
-        <td class="mono meta" style="font-size: 0.78rem;">{{ w.last_kind or "—" }}</td>
-        <td class="mono meta" style="font-size: 0.78rem; white-space: nowrap;">
+        <td class="mono meta-sm">{{ w.last_kind or "—" }}</td>
+        <td class="mono meta-sm col-nowrap">
           {{ w.last_checked | localtime }}
         </td>
       </tr>
       {% else %}
       <tr>
-        <td colspan="5" class="meta" style="text-align: center; padding: 1.5rem;">
+        <td colspan="5" class="meta watch-empty">
           Keine Tracks im Verfügbarkeits-Wächter.
         </td>
       </tr>

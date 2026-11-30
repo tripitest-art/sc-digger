@@ -2,22 +2,34 @@
 
 {% block title %}Sammlungs-Audit – sc-digger{% endblock %}
 
+{% block extra_head %}
+<style>
+  .audit-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; }
+  .audit-grid { margin-top: 1.25rem; }
+  .audit-status { margin-left: 0.5rem; }
+  .audit-report-list { list-style: none; padding: 0; margin: 0 0 1rem; line-height: 1.8; }
+  .audit-full-span { grid-column: 1 / -1; }
+  .audit-opt-val { font-size: 1rem; font-family: var(--font-mono); }
+  .audit-opt-lbl { margin-top: 0.35rem; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="card">
-  <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;">
+  <div class="audit-head">
     <div>
-      <h1 style="margin: 0;">🏛️ Sammlungs-Audit</h1>
-      <p class="meta" style="margin: 0.25rem 0 0;">
+      <h1 class="m-0">🏛️ Sammlungs-Audit</h1>
+      <p class="meta mt-1 mb-0">
         Sammlungsprüfung, Fake-Erkennung, BPM/Key-Analyse und Übernahme-Abgleich
       </p>
     </div>
-    <div style="display: flex; gap: 0.6rem;">
-      <a href="/" class="btn-page" style="font-size: 0.82rem;">&larr; Zurück zum Status</a>
+    <div class="flex-wrap-gap">
+      <a href="/" class="btn-page btn-sm">&larr; Zurück zum Status</a>
     </div>
   </div>
 </div>
 
-<div class="grid-cards" style="margin-top: 1.25rem;">
+<div class="grid-cards audit-grid">
   <!-- Wartung & Start -->
   <div class="card">
     <div class="card-header">
@@ -28,7 +40,7 @@
     </p>
     <div>
       <button type="button" class="btn-page" data-action="audit">{{ action_label }}</button>
-      <span class="meta meta-sm" id="maintenance-audit" role="status" aria-live="polite" style="margin-left: 0.5rem;">
+      <span class="meta meta-sm audit-status" id="maintenance-audit" role="status" aria-live="polite">
         {% if task_state %}
           {{ task_state.state }}
           {% if task_state.finished_at %} &middot; {{ task_state.finished_at }}
@@ -49,7 +61,7 @@
     <p class="meta mt-0 mb-2">
       Zuletzt erstellter HTML-Bericht der Sammlungsprüfung:
     </p>
-    <ul class="meta" style="list-style: none; padding: 0; margin: 0 0 1rem; line-height: 1.8;">
+    <ul class="meta audit-report-list">
       <li>Pfad: <code class="mono">{{ report.path }}</code></li>
       <li>Erstellt: <span class="mono">{{ report.written_at }}</span></li>
       <li>Größe: <span class="mono">{{ report.size }}</span> Bytes</li>
@@ -63,7 +75,7 @@
   </div>
 
   <!-- Optionen & Erklärung -->
-  <div class="card" style="grid-column: 1 / -1;">
+  <div class="card audit-full-span">
     <div class="card-header">
       <h2 class="card-title">ℹ️ Audit-Optionen &amp; Funktionsweise</h2>
     </div>
@@ -77,31 +89,31 @@
       Schreibende Optionen wie <code>write-tags</code> und <code>export-xml</code> verändern Dateien bzw.
       erzeugen DJ-Dateien und bleiben aus Sicherheitsgründen der CLI vorbehalten (<code>python -m sc_digger.main audit</code>).
     </p>
-    <div class="stat-grid grid-2col" style="margin-top: 1rem;">
+    <div class="stat-grid grid-2col mt-4">
       <div class="stat-box">
-        <div class="val" style="font-size: 1rem; font-family: var(--font-mono);">check-adopted</div>
-        <div class="lbl" style="margin-top: 0.35rem;">
+        <div class="val audit-opt-val">check-adopted</div>
+        <div class="lbl audit-opt-lbl">
           Gleicht die Inbox per Audio-Fingerprint mit der Sammlung ab und markiert übernommene Tracks.
           Wird beim Start über die Wartung automatisch ausgeführt.
         </div>
       </div>
       <div class="stat-box">
-        <div class="val" style="font-size: 1rem; font-family: var(--font-mono);">analyze-structure</div>
-        <div class="lbl" style="margin-top: 0.35rem;">
+        <div class="val audit-opt-val">analyze-structure</div>
+        <div class="lbl audit-opt-lbl">
           Führt eine Tiefenanalyse der Track-Struktur durch (Intro, Drops, Breakdowns) und ermittelt Breakdown-Verhältnisse.
           Reine Lese-Option der CLI.
         </div>
       </div>
       <div class="stat-box">
-        <div class="val" style="font-size: 1rem; font-family: var(--font-mono);">write-tags</div>
-        <div class="lbl" style="margin-top: 0.35rem;">
+        <div class="val audit-opt-val">write-tags</div>
+        <div class="lbl audit-opt-lbl">
           Schreibende Option: Schreibt ermittelte Metadaten (BPM, Camelot-Key) direkt in die Audio-Tags.
           Bleibt der CLI vorbehalten.
         </div>
       </div>
       <div class="stat-box">
-        <div class="val" style="font-size: 1rem; font-family: var(--font-mono);">export-xml</div>
-        <div class="lbl" style="margin-top: 0.35rem;">
+        <div class="val audit-opt-val">export-xml</div>
+        <div class="lbl audit-opt-lbl">
           Schreibende Option: Exportiert die geprüfte Sammlung als Rekordbox-kompatible XML-Bibliothek.
           Bleibt der CLI vorbehalten.
         </div>

@@ -3,11 +3,21 @@
 {% block title %}Konfiguration: Vorschau – sc-digger{% endblock %}
 {% block nav_config %}active{% endblock %}
 
+{% block extra_head %}
+<style>
+  .preview-title { margin: 0; font-size: 1.5rem; }
+  .preview-back { font-size: 0.9rem; }
+  .preview-warn-title { margin: 0; font-size: 1.15rem; color: var(--accent-warn); }
+  .preview-warn-item { margin: 0.35rem 0; }
+  .preview-footer { margin-top: 1.5rem; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="card">
   <div class="card-header">
-    <h1 style="margin: 0; font-size: 1.5rem;">Vorschau der Änderungen</h1>
-    <a href="{{ config_action }}" style="font-size: 0.9rem;">&larr; Zurück zum Formular</a>
+    <h1 class="preview-title">Vorschau der Änderungen</h1>
+    <a href="{{ config_action }}" class="preview-back">&larr; Zurück zum Formular</a>
   </div>
 
   {% if changes %}
@@ -20,7 +30,7 @@
     </tr>
     {% for change in changes %}
     <tr>
-      <td class="mono" style="font-weight: 600;">{{ change.path }}</td>
+      <td class="mono fw-600">{{ change.path }}</td>
       <td class="mono warn">{{ change.old }}</td>
       <td class="mono ok">{{ change.new }}</td>
     </tr>
@@ -34,15 +44,15 @@
 {% if warnings %}
 <div class="card">
   <div class="card-header">
-    <h2 style="margin: 0; font-size: 1.15rem; color: var(--accent-warn);">Warnungen</h2>
+    <h2 class="preview-warn-title">Warnungen</h2>
   </div>
   <ul>
   {% for problem in warnings %}
-    <li class="problem-warning" style="margin: 0.35rem 0;">{{ problem.path }}: {{ problem.message }}</li>
+    <li class="problem-warning preview-warn-item">{{ problem.path }}: {{ problem.message }}</li>
   {% endfor %}
   </ul>
 </div>
 {% endif %}
 
-<p style="margin-top: 1.5rem;"><a href="{{ config_action }}">&larr; Zurück zum Formular</a></p>
+<p class="preview-footer"><a href="{{ config_action }}">&larr; Zurück zum Formular</a></p>
 {% endblock %}
