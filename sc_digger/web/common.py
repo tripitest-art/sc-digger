@@ -354,3 +354,23 @@ def _audio_response(request: Request, path_value: str | None, cfg: Config) -> Re
         media_type=media_type,
         headers=headers,
     )
+
+
+def _extract_table_region(html: str) -> str:
+    """Extrahiert den Ergebnisbereich <div id="table-region">...</div> (Issue #554)."""
+    idx = html.find('id="table-region"')
+    if idx == -1:
+        return html
+    start = html.rfind("<div", 0, idx)
+    if start == -1:
+        return html
+    depth = 0
+    tag_re = re.compile(r"<\s*(/)?\s*div\b[^>]*>", re.I)
+    for m in tag_re.finditer(html, start):
+        if m.group(1):
+            depth -= 1
+            if depth == 0:
+                return html[start : m.end()]
+        else:
+            depth += 1
+    return html[start:]

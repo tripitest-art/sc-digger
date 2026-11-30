@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .. import navigation, timefmt
-from . import hilfe, mixesdb, preview, track_detail, tracks
+from . import digest, hilfe, jobs, mix, mixesdb, preview, track_detail, tracks
 
 BEREICHE = ("status", "tracks", "mix", "digest", "intake", "config")
 
@@ -21,3 +21,6 @@ def register(app) -> None:
     mixesdb.register(app)
     # Hilfe-Seite (Issue #711) ganz zuletzt, damit keine Route ihre Position verliert.
     hilfe.register(app)
+    jobs.register(app)
+    mix.register(app)
+    digest.register(app)
