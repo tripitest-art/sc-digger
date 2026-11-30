@@ -89,7 +89,7 @@ Regel 8, oder es baut darauf auf): `blockiert` statt `bereit` und im Kontext ein
 6. **Eskalation:** Nach drei erfolglosen Anläufen am selben Fehler aufhören, Branch pushen,
    Draft-PR (`--draft`) mit genauer Beschreibung öffnen, kein Umbau quer durchs Projekt. Dann
    an die nächststärkere Familie eskalieren (`agent-qwen` → `agent-antigravity` →
-   `agent-claude`):
+   `braucht-stephan`):
    `gh issue edit <N> --remove-label in-arbeit,agent-<aktuell> --add-label bereit,agent-<nächste>`
 7. PR mit ausgefüllter Vorlage öffnen; `--fill` reicht nicht, weil `Closes #<N>` fehlen würde:
    `gh pr create --title "<Issue-Titel>" --body-file <ausgefüllte Vorlage>`
