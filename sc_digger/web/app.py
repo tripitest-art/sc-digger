@@ -44,7 +44,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.routing import request_response
 
 from .. import rekordbox
-from ..db import FEEDBACK_VALUES, TrackDB
+from ..db import FEEDBACK_VALUES, TrackDB, log_activity
 from ..health import Health
 from ..models import Config
 from ..pipeline import classify_download, dedupe, estimate_bpm
@@ -440,6 +440,14 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
             mark = db.mark_gate_item_done if kind == "gate" else db.mark_store_item_done
             if not mark(sc_id, done):
                 return JSONResponse({"ok": False, "error": "kein Eintrag"}, status_code=404)
+            log_activity(
+                db.db,
+                "web",
+                f"done:{kind}",
+                sc_id=sc_id,
+                detail="erledigt" if done else "zurückgenommen",
+            )
+            db.db.commit()
             zeile = db.db.execute(
                 f"SELECT done_at FROM {tabelle} WHERE profile_id = ? AND sc_id = ?",
                 (db.profile_id, sc_id),
@@ -557,7 +565,11 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
             return JSONResponse(
                 {"ok": False, "error": "track_id muss eine Zahl sein"}, status_code=400
             )
-        if retry_quarantined_track(app.state.cfg["state"]["db_path"], track_id_int):
+        if retry_quarantined_track(
+            app.state.cfg["state"]["db_path"],
+            track_id_int,
+            track_db_path=app.state.cfg["state"].get("track_db_path"),
+        ):
             return JSONResponse({"ok": True})
         return JSONResponse({"ok": False, "error": "Track nicht in Quarantäne"})
 
@@ -860,6 +872,43 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
         # Rendert direkt aus glossary.py: keine zweite Pflege neben docs/glossar.md.
         template = _env.get_template("glossar.html")
         return HTMLResponse(template.render(glossar=GLOSSAR, status_badges=STATUS_BADGES))
+
+    @app.get("/verlauf", response_class=HTMLResponse)
+    def verlauf_page(request: Request):
+        params = request.query_params
+        page_size = max(1, min(_query_int(params.get("limit"), DEFAULT_LIMIT), MAX_LIMIT))
+        offset = max(0, _query_int(params.get("offset"), 0))
+        track_db_path = app.state.cfg["state"]["track_db_path"]
+        entries: list = []
+        total = 0
+        try:
+            with closing(_connect_readonly(track_db_path)) as db:
+                if _table_exists(db, "activity_log"):
+                    total = int(db.execute("SELECT COUNT(*) FROM activity_log").fetchone()[0])
+                    entries = TrackDB.list_activity(
+                        _ReadOnlyTrackDB(db), limit=page_size, offset=offset
+                    )
+        except (sqlite3.Error, OSError):
+            entries = []
+            total = 0
+
+        def page_url(new_offset: int) -> str:
+            query: dict[str, str] = {"limit": str(page_size)}
+            if new_offset > 0:
+                query["offset"] = str(new_offset)
+            return "/verlauf?" + urlencode(query)
+
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        template = _env.get_template("verlauf.html")
+        return HTMLResponse(template.render(
+            entries=entries,
+            total=total,
+            page_size=page_size,
+            page=offset // page_size + 1,
+            total_pages=total_pages,
+            prev_url=page_url(max(0, offset - page_size)) if offset > 0 else None,
+            next_url=page_url(offset + page_size) if offset + page_size < total else None,
+        ))
 
     if base_path is None or local_path is None:
         return app

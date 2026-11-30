@@ -1385,13 +1385,17 @@ class TrackDB:
         rows = self.db.execute("SELECT sc_id, override_type FROM match_overrides").fetchall()
         return {int(r["sc_id"]): str(r["override_type"]) for r in rows if r["sc_id"] is not None}
 
-    def list_activity(self, limit: int = 50) -> list[ActivityEntry]:
-        """Jüngste Verlaufseinträge zuerst (at, dann id absteigend); limit 1..500."""
+    def list_activity(self, limit: int = 50, offset: int = 0) -> list[ActivityEntry]:
+        """Jüngste Verlaufseinträge zuerst (at DESC, dann id DESC).
+
+        limit wird auf 1..500 begrenzt (wie bisher), offset auf >= 0.
+        """
         limit = max(1, min(int(limit), 500))
+        offset = max(0, int(offset))
         rows = self.db.execute(
             "SELECT id, at, source, action, sc_id, detail FROM activity_log "
-            "ORDER BY at DESC, id DESC LIMIT ?",
-            (limit,),
+            "ORDER BY at DESC, id DESC LIMIT ? OFFSET ?",
+            (limit, offset),
         ).fetchall()
         return [ActivityEntry(int(r["id"]), str(r["at"]), str(r["source"]), str(r["action"]),
                               None if r["sc_id"] is None else int(r["sc_id"]), r["detail"])
