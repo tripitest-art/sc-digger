@@ -17,7 +17,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Sequence
 
@@ -722,7 +722,7 @@ def mark_adopted_tracks(
     elif isinstance(now, datetime):
         ts = now.strftime("%Y-%m-%d %H:%M:%S")
     else:
-        ts = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
     # same_recording zur Laufzeit nachschlagen, damit Tests es ersetzen können.
     same_fn = getattr(fpm, "same_recording", fpm.same_recording)

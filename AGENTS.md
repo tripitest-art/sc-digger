@@ -176,7 +176,7 @@ nie raten.
 
 ```bash
 pip install -r requirements.txt pytest     # braucht ffmpeg im PATH
-python -m pytest -q                         # alle Tests, ~10 s
+python -m pytest -q                         # alle Tests (~4.900 Tests)
 python -m sc_digger.main --dry-run --no-telegram -v   # lokal, braucht Netz zu SoundCloud
 ```
 
