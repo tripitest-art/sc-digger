@@ -63,6 +63,25 @@ Meldet der tägliche Lauf einen Alarm `🚨 sc-digger: disk ... Speicher knapp: 
 2. Alternativ `health.min_free_gb` in der Konfiguration/im Konfigeditor reduzieren, falls der verbleibende Platz bewusst ausreicht.
 3. Beim nächsten Lauf misst der Wächter den freien Speicherplatz erneut; sobald wieder genug Platz frei ist, laufen Downloads normal weiter und es erfolgt automatisch eine Entwarnung (`✅ sc-digger: disk läuft wieder`).
 
+## GitHub-Zugang der Agenten
+
+Die Agenten auf dem Agent-Host arbeiten nicht mit einem persönlichen Token, sondern mit einem
+Installationstoken der GitHub-App `hermes-agent-696969`. Commits und Pull Requests erscheinen
+deshalb unter dem Bot-Konto, nicht unter einem Personen-Konto.
+
+- `gh-app-token` (in `~/.local/bin`) mintet das Token aus dem privaten Schlüssel
+  `~/.config/github/app.pem` (Modus 600) und der App-ID; es gilt eine Stunde.
+- Der Wrapper `~/.local/bin/gh` legt das Token in `GH_TOKEN` und ruft das eigentliche
+  `gh`-Binary auf. Dadurch gilt es auch für `gh`-Aufrufe in Agenten-Läufen.
+- `git` holt seine Zugangsdaten über den Helper `~/.local/bin/git-credential-app`, der bei jedem
+  Aufruf neu mintet. Ein abgelaufenes Token kann einen Push deshalb nicht mehr blockieren.
+- Der alte Eintrag `GH_TOKEN` in `~/.secrets` ist abgelaufen und wird nur noch als Fallback
+  gelesen, falls das Minter-Skript fehlt.
+
+Wird der Zugang ungültig (etwa nach einem Schlüsselwechsel der App), mintet `gh-app-token` kein
+Token mehr und `gh auth status` meldet „token is invalid". Abhilfe ist dann ein neuer privater
+Schlüssel der App, kein neues persönliches Token.
+
 ## Update nach einem Merge in `main`
 
 ```bash
