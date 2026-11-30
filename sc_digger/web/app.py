@@ -44,11 +44,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.routing import request_response
 
 from .. import rekordbox
-from ..curator import candidates_file, curator_overview, read_candidates
-from ..db import FEEDBACK_VALUES, JobType, TrackDB
-from ..dj_export import Playlist, order_harmonic
-from ..embeddings import apply_embedding_result
-from ..harmonic import find_mix_candidates
+from ..db import FEEDBACK_VALUES, TrackDB
 from ..health import Health
 from ..models import Config
 from ..pipeline import classify_download, dedupe, estimate_bpm
@@ -74,11 +70,9 @@ from .common import (
     _audio_response,
     _check_auth,
     _env,
+    _extract_table_region,
     _iter_file_range,
     _load_yaml,
-    _m3u8_filename,
-    _m3u8_safe,
-    _payload_float,
     _playable_roots,
     _query_bool,
     _query_float,
@@ -107,16 +101,9 @@ from .database import (
     MAX_LIMIT,
     _connect_readonly,
     _sc_id_from_path,
-    _set_builder_entries,
     _table_exists,
-    claim_job_for_worker,
-    finish_job,
     get_collection_overview,
-    heartbeat_job,
-    load_tracks_for_set_builder,
     query_digest,
-    query_rejected_tracks,
-    query_store_items,
     query_watched_tracks,
     retry_quarantined_track,
     save_match_override,
@@ -124,15 +111,14 @@ from .database import (
 )
 from .intake import MAX_UPLOAD_BYTES, process_uploaded_audio
 from .ops import collect_ops
-from . import stream_preview
 from .routes import register as register_routes
+from .routes.mix import render_set_xml
 from .routes.tracks import FILTER_LABELS, active_filter_chips, match_url
 from .smartlist_page import collect_smartlists, smartlist_m3u8, tracks_for_smartlist
 from .statistik import collect_statistics
 from .status import _read_active_alerts, change_badge, collect_status, weekly_chart_bars
 from .tasks import action_labels, default_runners, read_task_state, start_task
 from .today import VISIT_COOKIE, collect_today, next_visit_state
-from .workstation import read_state, start_run
 
 # Ob der Konfigeditor in der aktuellen Anfrage verfuegbar ist (die Umgebung _env ist modulweit,
 # die Apps sind es nicht); base.html zeigt das Zahnrad nur dann, sonst laege es auf einem 404.
@@ -169,166 +155,6 @@ def _state_db_path(cfg: Config) -> str | None:
         return None
 
 log = logging.getLogger(__name__)
-
-
-def _extract_table_region(html: str) -> str:
-    """Extrahiert den Ergebnisbereich <div id="table-region">...</div> (Issue #554)."""
-    idx = html.find('id="table-region"')
-    if idx == -1:
-        return html
-    start = html.rfind("<div", 0, idx)
-    if start == -1:
-        return html
-    depth = 0
-    tag_re = re.compile(r"<\s*(/)?\s*div\b[^>]*>", re.I)
-    for m in tag_re.finditer(html, start):
-        if m.group(1):
-            depth -= 1
-            if depth == 0:
-                return html[start : m.end()]
-        else:
-            depth += 1
-    return html[start:]
-
-
-def render_set_xml(
-    playlist: Playlist,
-    name: str = "set",
-    path_map: dict[str, str] | None = None,
-) -> str:
-    """Erzeugt eine Rekordbox-XML (UTF-8) für eine berechnete Set-Builder-Playlist.
-
-    - Wurzel: `<DJ_PLAYLISTS Version="1.0.0">` mit `<PRODUCT Name="rekordbox" Version="6.0.0" Company="Pioneer DJ" />`.
-    - `<COLLECTION Entries="{N}">`: für jeden Eintrag `pos, entry` in `enumerate(playlist.entries, 1)` ein `<TRACK>`-Element mit:
-      - `TrackID`: `str(pos)`
-      - `Name`: `entry.title or Path(entry.path).stem`
-      - `Artist`: `entry.artist or ""`
-      - `TotalTime`: `str(int(round(entry.duration_s or 0)))`
-      - `Tonality`: `entry.camelot or ""`
-      - `AverageBpm`: `f"{entry.bpm:.2f}"` (nur wenn `entry.bpm is not None`)
-      - `Location`: falls `path_map` angegeben ist und `rekordbox.laptop_location(Path(entry.path), path_map)` einen Wert liefert, diesen verwenden; sonst Fallback über `rekordbox.laptop_location(Path(entry.path), {"/": ""})` bzw. `"file://localhost/" + Path(entry.path).as_posix().lstrip("/")`, sodass kein Track aus der Kette verloren geht.
-    - `<PLAYLISTS>`: Wurzelknoten `<NODE Type="0" Name="ROOT" Count="1">`, darunter Ordner `<NODE Type="0" Name="sc-digger" Count="1">`, darunter Playlist-Knoten `<NODE Type="1" Name="{bereinigter_name}" KeyType="0" Entries="{N}">` mit `<TRACK Key="{pos}" />` in exakt der Reihenfolge von `playlist.entries`. Ist `name` leer oder nur Whitespace, wird `"set"` verwendet.
-    - Verändert keine Dateien auf der Festplatte und keine Datenbank.
-    """
-    clean_name = (name or "").strip() or "set"
-    root = ET.Element("DJ_PLAYLISTS", {"Version": "1.0.0"})
-    ET.SubElement(
-        root,
-        "PRODUCT",
-        {"Name": "rekordbox", "Version": "6.0.0", "Company": "Pioneer DJ"},
-    )
-
-    n_entries = str(len(playlist.entries))
-    collection = ET.SubElement(root, "COLLECTION", {"Entries": n_entries})
-
-    for pos, entry in enumerate(playlist.entries, 1):
-        pos_str = str(pos)
-        entry_path = Path(entry.path)
-        track_name = entry.title or entry_path.stem
-        artist = entry.artist or ""
-        total_time = str(int(round(entry.duration_s or 0)))
-        tonality = entry.camelot or ""
-
-        loc: str | None = None
-        if path_map:
-            loc = rekordbox.laptop_location(entry_path, path_map)
-        if not loc:
-            loc = rekordbox.laptop_location(entry_path, {"/": ""})
-        if not loc:
-            loc = "file://localhost/" + entry_path.as_posix().lstrip("/")
-
-        attr = {
-            "TrackID": pos_str,
-            "Name": track_name,
-            "Artist": artist,
-            "TotalTime": total_time,
-            "Tonality": tonality,
-            "Location": loc,
-        }
-        if entry.bpm is not None:
-            attr["AverageBpm"] = f"{entry.bpm:.2f}"
-
-        ET.SubElement(collection, "TRACK", attr)
-
-    playlists_elem = ET.SubElement(root, "PLAYLISTS")
-    root_node = ET.SubElement(
-        playlists_elem, "NODE", {"Type": "0", "Name": "ROOT", "Count": "1"}
-    )
-    folder_node = ET.SubElement(
-        root_node, "NODE", {"Type": "0", "Name": "sc-digger", "Count": "1"}
-    )
-    playlist_node = ET.SubElement(
-        folder_node,
-        "NODE",
-        {"Type": "1", "Name": clean_name, "KeyType": "0", "Entries": n_entries},
-    )
-    for pos in range(1, len(playlist.entries) + 1):
-        ET.SubElement(playlist_node, "TRACK", {"Key": str(pos)})
-
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
-
-
-def _render_m3u8(playlist: Playlist, name: str) -> str:
-    """Playlist als M3U8-Text mit vollständigen Pfaden und Segmentmarken.
-
-    ``dj_export`` schreibt die Datei selbst; für die HTTP-Antwort wird der Text direkt
-    gebraucht. Alle Felder laufen durch :func:`_m3u8_safe`, damit ein Titel mit
-    Zeilenumbruch keine zusätzliche Anweisung einschleusen kann.
-    """
-    lines = ["#EXTM3U"]
-    if name:
-        lines.append(f"#PLAYLIST:{_m3u8_safe(name)}")
-    transitions = iter(playlist.transitions)
-    for pos, entry in enumerate(playlist.entries):
-        if pos > 0:
-            transition = next(transitions, None)
-            if transition is not None and transition["typ"] == "schnitt":
-                lines.append(f"# Segment {transition['segment']} (harmonisch fortlaufend)")
-        seconds = int(entry.duration_s) if entry.duration_s else -1
-        info = f"{entry.artist} - {entry.title}" if entry.artist else entry.title
-        tag = (
-            f"{entry.camelot or '--'} · {entry.bpm:.0f} BPM"
-            if entry.bpm else f"{entry.camelot or '--'} · -- BPM"
-        )
-        lines.append(f"#EXTINF:{seconds},{_m3u8_safe(info)} [{_m3u8_safe(tag)}]")
-        lines.append(_m3u8_safe(entry.path))
-    return "\n".join(lines) + "\n"
-
-
-def _build_set_playlist(
-    track_db_path: str | Path,
-    *,
-    bpm_min: float | None,
-    bpm_max: float | None,
-    status: str | None,
-    track_ids: list[int] | None,
-) -> Playlist:
-    """Kandidaten lesen und harmonisch sortieren (``order_harmonic``).
-
-    Mit ``track_ids`` wird bereits in SQL gefiltert, damit die Auswahl nicht am
-    Standard-Limit hängt; ohne Auswahl gilt das Limit der lesenden Abfrage.
-    """
-    if track_ids is not None:
-        entries = [
-            entry
-            for _, entry in _set_builder_entries(
-                track_db_path,
-                bpm_min=bpm_min,
-                bpm_max=bpm_max,
-                status=status,
-                track_ids=track_ids,
-                limit=MAX_LIMIT,
-            )
-        ]
-    else:
-        entries = load_tracks_for_set_builder(
-            track_db_path,
-            bpm_min=bpm_min,
-            bpm_max=bpm_max,
-            status=status,
-            limit=DEFAULT_LIMIT,
-        )
-    return order_harmonic(entries)
 
 
 def _known_sc_statuses(cfg: Config) -> dict[int, str]:
@@ -476,6 +302,7 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
     app.state.allow_anonymous = allow_anonymous
     app.state.login_limit = login_limit
     app.state.disk_usage = disk_usage
+    app.state.editor_available = editor_available
 
     @app.middleware("http")
     async def mark_config_enabled(request: Request, call_next):
@@ -619,21 +446,6 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
             ).fetchone()
         return JSONResponse({"ok": True, "done_at": zeile[0] if zeile else None})
 
-    # Workstation-Lauf von Hand (Knopf auf der Statusseite, Issue #628).
-    # Normale def-Route, damit der synchrone Weckruf im Threadpool läuft.
-    @app.post("/api/gpu-wake")
-    def api_gpu_wake(request: Request):
-        ct_err = _require_json_content_type(request, allow_empty_body=True)
-        if ct_err is not None:
-            return ct_err
-        status, body = start_run(app.state.cfg)
-        return JSONResponse(body, status_code=status)
-
-    @app.get("/api/gpu-wake/status")
-    def api_gpu_wake_status(request: Request):
-        state = read_state(app.state.cfg)
-        return JSONResponse(state.to_dict())
-
     # Wartungsgerüst (Issue #655): Scout, Wächter und Taste-Training per Knopf im Hintergrund.
     # Content-Type- und Origin-Prüfung wie /api/gpu-wake; die Sperre je Aktion liegt in der Datei.
     @app.post("/api/maintenance/{action}")
@@ -655,91 +467,6 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
             action: read_task_state(_tasks_path(), action)
             for action in app.state.maintenance_runners
         })
-
-    # Job-Queue für externe GPU-Worker (Issue #330): claimen, Lebenszeichen und Ergebnis
-    # melden über HTTP, damit die Workstation die Track-DB nicht per SMB/NFS einbinden muss.
-    # Gegen Cross-Origin Simple Requests aus fremden Browsern (CSRF) erzwingen die Endpunkte
-    # Content-Type: application/json (Issue #415); fremde Origins werden abgewiesen.
-    @app.post("/api/jobs/claim")
-    async def api_jobs_claim(request: Request):
-        ct_err = _require_json_content_type(request)
-        if ct_err is not None:
-            return ct_err
-        raw = await request.body()
-        payload: dict = {}
-        if raw.strip():
-            try:
-                payload = json.loads(raw)
-            except Exception:
-                return JSONResponse({"ok": False, "error": "Ungültiges JSON"}, status_code=400)
-            if not isinstance(payload, dict):
-                return JSONResponse({"ok": False, "error": "Ungültiger Payload"}, status_code=400)
-        job_type = payload.get("job_type")
-        job = claim_job_for_worker(
-            app.state.cfg["state"]["track_db_path"], str(job_type) if job_type else None
-        )
-        return JSONResponse({"ok": True, "job": job})
-
-    @app.post("/api/jobs/{job_id}/heartbeat")
-    def api_jobs_heartbeat(request: Request, job_id: int):
-        ct_err = _require_json_content_type(request, allow_empty_body=True)
-        if ct_err is not None:
-            return ct_err
-        if heartbeat_job(app.state.cfg["state"]["track_db_path"], job_id):
-            return JSONResponse({"ok": True})
-        return JSONResponse(
-            {"ok": False, "error": "Job nicht gefunden oder nicht im Status running"},
-            status_code=404,
-        )
-
-    @app.post("/api/jobs/{job_id}/complete")
-    async def api_jobs_complete(request: Request, job_id: int):
-        ct_err = _require_json_content_type(request)
-        if ct_err is not None:
-            return ct_err
-        try:
-            payload = await request.json()
-        except Exception:
-            return JSONResponse({"ok": False, "error": "Ungültiges JSON"}, status_code=400)
-        if not isinstance(payload, dict):
-            return JSONResponse({"ok": False, "error": "Ungültiger Payload"}, status_code=400)
-        status = payload.get("status")
-        # Der Status entscheidet über die Job-Tabelle; nur die beiden Endzustände sind gültig.
-        if status not in ("completed", "failed"):
-            return JSONResponse(
-                {"ok": False, "error": "status muss completed oder failed sein"},
-                status_code=422,
-            )
-        done = finish_job(
-            app.state.cfg["state"]["track_db_path"],
-            job_id,
-            status,
-            result=payload.get("result"),
-            error=payload.get("error"),
-            inbox_dir=(app.state.cfg.raw.get("download") or {}).get("inbox_dir"),
-        )
-        if done:
-            if status == "completed":
-                with TrackDB(app.state.cfg["state"]["track_db_path"]) as db:
-                    job = db.get_job_by_id(job_id)
-                    if job is not None and (job.job_type == JobType.EMBEDDING or job.job_type == "embedding"):
-                        apply_embedding_result(db, job_id, payload.get("result") or {})
-            return JSONResponse({"ok": True})
-        return JSONResponse({"ok": False, "error": "Job nicht gefunden"}, status_code=404)
-
-    @app.get("/api/jobs/{job_id}/audio")
-    def api_jobs_audio(request: Request, job_id: int):
-        """Audiodatei zum Job, damit der GPU-Worker sie lokal analysieren kann.
-
-        Gleiche Wurzeln und derselbe Schutz wie /api/audio/{track_id}: nur lesend,
-        404 bei unbekanntem Job, fehlendem Track oder Datei außerhalb von Inbox/Sammlung.
-        """
-        with TrackDB(app.state.cfg["state"]["track_db_path"]) as db:
-            job = db.get_job_by_id(job_id)
-            track = db.get_track_by_id(job.track_id) if job is not None else None
-        if track is None:
-            return PlainTextResponse("Track nicht gefunden", status_code=404)
-        return _audio_response(request, track.path, app.state.cfg)
 
     # Rein lesende Track-Abfragen für den Explorer (Teil 1 des Dashboards): nur die
     # Track-DB, ausschließlich `mode=ro`, keine Schreibpfade.
@@ -763,198 +490,6 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
 
             _r.endpoint = tracks_page
             _r.app = request_response(tracks_page)
-
-    @app.get("/mix", response_class=HTMLResponse)
-    def mix_page(request: Request):
-        # Harmonic Mix Finder (Issue #231): dieselbe Auswahl wie der Telegram-Befehl /mix,
-        # aber als Formular. Nur lesend – die Track-DB wird über mode=ro geöffnet, damit ein
-        # GET keine Datei und kein Schema anlegt.
-        params = request.query_params
-        key = (params.get("key") or "").strip()
-        bpm_raw = (params.get("bpm") or "").strip()
-        tol_raw = (params.get("tol") or "").strip()
-        cmin_raw = (params.get("cmin") or "").strip()
-        cmax_raw = (params.get("cmax") or "").strip()
-        bpm = _query_float(bpm_raw)
-        tolerance = _query_float(tol_raw)
-        cmin = _query_float(cmin_raw)
-        cmax = _query_float(cmax_raw)
-        candidates: list = []
-        error: str | None = None
-        searched = bool(key)
-        if searched:
-            if bpm is None:
-                error = "Bitte eine Ziel-BPM angeben."
-            elif (cmin_raw and cmin is None) or (cmax_raw and cmax is None):
-                error = "Helligkeit bitte als Zahl in Hz angeben."
-            else:
-                if tolerance is None or tolerance <= 0:
-                    tolerance = 3.0
-                try:
-                    with closing(_connect_readonly(app.state.cfg["state"]["track_db_path"])) as db:
-                        candidates = find_mix_candidates(
-                            _ReadOnlyTrackDB(db), key, bpm,
-                            bpm_tolerance=tolerance, limit=30,
-                            centroid_min=cmin, centroid_max=cmax,
-                        )
-                except ValueError as exc:
-                    error = str(exc)
-                except sqlite3.Error:
-                    error = "Track-Datenbank nicht lesbar."
-        template = _env.get_template("mix.html")
-        return HTMLResponse(template.render(
-            key=key, bpm=bpm_raw, tol=tol_raw, cmin=cmin_raw, cmax=cmax_raw,
-            candidates=candidates, error=error, searched=searched,
-        ))
-
-    # Harmonischer Set-Builder (Issue #340): dieselbe Graph-Optimierung wie
-    # `python -m sc_digger.dj_export`, aber auf Abruf aus der Track-DB. Beide Routen
-    # lesen nur; die Playlist landet als M3U8 im Browser, nicht auf der Sammlung.
-    @app.post("/api/set-builder")
-    async def api_set_builder(request: Request):
-        try:
-            payload = await request.json()
-        except Exception:
-            return JSONResponse({"ok": False, "error": "Ungültiges JSON"}, status_code=400)
-        if not isinstance(payload, dict):
-            return JSONResponse({"ok": False, "error": "Ungültiger Payload"}, status_code=400)
-
-        raw_ids = payload.get("track_ids")
-        if raw_ids is None:
-            track_ids = None
-        elif isinstance(raw_ids, list):
-            try:
-                track_ids = [int(item) for item in raw_ids]
-            except (TypeError, ValueError):
-                return JSONResponse(
-                    {"ok": False, "error": "track_ids müssen Zahlen sein"}, status_code=400
-                )
-        else:
-            return JSONResponse(
-                {"ok": False, "error": "track_ids muss eine Liste sein"}, status_code=400
-            )
-
-        playlist = _build_set_playlist(
-            app.state.cfg["state"]["track_db_path"],
-            bpm_min=_payload_float(payload.get("bpm_min")),
-            bpm_max=_payload_float(payload.get("bpm_max")),
-            status=str(payload.get("status") or "").strip() or None,
-            track_ids=track_ids,
-        )
-        return JSONResponse({
-            "ok": True,
-            "total_tracks": len(playlist.entries),
-            "segments": playlist.segments,
-            "playlist": [
-                {
-                    "pos": pos,
-                    "artist": entry.artist,
-                    "title": entry.title,
-                    "bpm": entry.bpm,
-                    "camelot": entry.camelot,
-                    "path": str(entry.path),
-                }
-                for pos, entry in enumerate(playlist.entries, 1)
-            ],
-            "transitions": [
-                {
-                    key: transition[key]
-                    for key in ("typ", "von", "nach", "harmonisch",
-                                "kosten", "dbpm", "warnung")
-                }
-                for transition in playlist.transitions
-            ],
-        })
-
-    @app.get("/api/set-builder/m3u8")
-    def api_set_builder_m3u8(request: Request):
-        params = request.query_params
-        name = (params.get("name") or "set").strip() or "set"
-        raw_ids = (params.get("track_ids") or "").strip()
-        track_ids: list[int] | None = None
-        if raw_ids:
-            try:
-                track_ids = [int(part) for part in raw_ids.split(",") if part.strip()]
-            except ValueError:
-                return PlainTextResponse(
-                    "track_ids müssen Zahlen sein", status_code=400
-                )
-        playlist = _build_set_playlist(
-            app.state.cfg["state"]["track_db_path"],
-            bpm_min=_query_float(params.get("bpm_min")),
-            bpm_max=_query_float(params.get("bpm_max")),
-            status=(params.get("status") or "").strip() or None,
-            track_ids=track_ids,
-        )
-        return Response(
-            content=_render_m3u8(playlist, name),
-            media_type="application/x-mpegurl",
-            headers={
-                "Content-Disposition": f'attachment; filename="{_m3u8_filename(name)}"'
-            },
-        )
-
-    @app.post("/api/mix/export-xml")
-    async def api_mix_export_xml(request: Request) -> Response:
-        """Nimmt denselben JSON-Payload wie POST /api/set-builder entgegen:
-        {"bpm_min": ..., "bpm_max": ..., "status": ..., "track_ids": [...], "name": "set"}.
-
-        - Erfordert HTTP-Basic-Auth wie alle anderen Dashboard-Routen.
-        - Ungültiges JSON oder Payload ist kein dict -> HTTP 400 mit JSON {"ok": False, "error": ...}.
-        - `track_ids` angegeben, aber keine Liste aus ganzen Zahlen -> HTTP 400 mit JSON {"ok": False, "error": ...}.
-        - Berechnet die Playlist über `_build_set_playlist(...)` (rein lesend).
-        - Liest `path_map` optional aus `app.state.cfg.raw.get("rekordbox", {}).get("path_map")` (falls dict, sonst `{}`).
-        - Antwortet mit HTTP 200, `media_type="application/xml"`, Header `Content-Disposition: attachment; filename="<bereinigt>.xml"` und dem von `render_set_xml` erzeugten XML-String.
-        """
-        try:
-            payload = await request.json()
-        except Exception:
-            return JSONResponse({"ok": False, "error": "Ungültiges JSON"}, status_code=400)
-        if not isinstance(payload, dict):
-            return JSONResponse({"ok": False, "error": "Ungültiger Payload"}, status_code=400)
-
-        raw_ids = payload.get("track_ids")
-        if raw_ids is None:
-            track_ids = None
-        elif isinstance(raw_ids, list):
-            if not all(isinstance(item, int) and not isinstance(item, bool) for item in raw_ids):
-                return JSONResponse(
-                    {"ok": False, "error": "track_ids müssen ganze Zahlen sein"}, status_code=400
-                )
-            track_ids = [int(item) for item in raw_ids]
-        else:
-            return JSONResponse(
-                {"ok": False, "error": "track_ids muss eine Liste sein"}, status_code=400
-            )
-
-        name = str(payload.get("name") or "set").strip() or "set"
-        filename = _xml_filename(name)
-
-        playlist = _build_set_playlist(
-            app.state.cfg["state"]["track_db_path"],
-            bpm_min=_payload_float(payload.get("bpm_min")),
-            bpm_max=_payload_float(payload.get("bpm_max")),
-            status=str(payload.get("status") or "").strip() or None,
-            track_ids=track_ids,
-        )
-
-        path_map: dict[str, str] = {}
-        cfg_raw = getattr(app.state.cfg, "raw", None)
-        if isinstance(cfg_raw, dict):
-            rb_cfg = cfg_raw.get("rekordbox")
-            if isinstance(rb_cfg, dict):
-                pm = rb_cfg.get("path_map")
-                if isinstance(pm, dict):
-                    path_map = pm
-
-        xml_content = render_set_xml(playlist, name=name, path_map=path_map)
-        return Response(
-            content=xml_content,
-            media_type="application/xml",
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename}"'
-            },
-        )
 
     @app.post("/api/check-url")
     async def api_check_url(request: Request):
@@ -989,155 +524,6 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
             )
         return JSONResponse({"ok": True, **result})
 
-    @app.get("/api/digest")
-    def api_digest(request: Request):
-        params = request.query_params
-        sort = params.get("sort") or None
-        direction = (params.get("dir") or "asc").lower()
-        result = query_digest(
-            app.state.cfg["state"]["db_path"],
-            app.state.cfg["state"]["track_db_path"],
-            inbox_dir=(app.state.cfg.raw.get("download") or {}).get("inbox_dir"),
-            search=params.get("q") or "",
-            status_filter=params.get("status") or "",
-            download_kind=params.get("download_kind") or "",
-            feedback=params.get("feedback") or "",
-            sort=sort,
-            descending=(direction == "desc"),
-            limit=_query_int(params.get("limit"), DEFAULT_LIMIT),
-            offset=_query_int(params.get("offset"), 0),
-        )
-        return JSONResponse(result.to_dict())
-
-    @app.get("/digest", response_class=HTMLResponse)
-    def digest_page(request: Request):
-        params = request.query_params
-        filters = {
-            "q": params.get("q") or "",
-            "status": params.get("status") or "",
-            "download_kind": params.get("download_kind") or "",
-            "feedback": params.get("feedback") or "",
-        }
-        raw_limit = params.get("limit")
-        limit_val = DEFAULT_LIMIT if raw_limit == "" else _query_int(raw_limit, DEFAULT_LIMIT)
-        page_size = max(1, min(limit_val, MAX_LIMIT))
-        offset = max(0, _query_int(params.get("offset"), 0))
-        sort = params.get("sort") or None
-        direction = (params.get("dir") or "asc").lower()
-        descending = (direction == "desc")
-
-        result = query_digest(
-            app.state.cfg["state"]["db_path"],
-            app.state.cfg["state"]["track_db_path"],
-            inbox_dir=(app.state.cfg.raw.get("download") or {}).get("inbox_dir"),
-            search=filters["q"],
-            status_filter=filters["status"],
-            download_kind=filters["download_kind"],
-            feedback=filters["feedback"],
-            sort=sort,
-            descending=descending,
-            limit=page_size,
-            offset=offset,
-        )
-
-        def page_url(new_offset: int) -> str:
-            query = {key: value for key, value in filters.items() if value}
-            query["limit"] = str(page_size)
-            if sort:
-                query["sort"] = sort
-                query["dir"] = direction
-            if new_offset > 0:
-                query["offset"] = str(new_offset)
-            return "/digest?" + urlencode(query)
-
-        def sort_url(field: str) -> str:
-            """Link zum Umschalten der Sortierung; Filter und Zeilenmenge bleiben erhalten."""
-            query = {key: value for key, value in filters.items() if value}
-            query["limit"] = str(page_size)
-            query["sort"] = field
-            if sort == field:
-                query["dir"] = "desc" if direction == "asc" else "asc"
-            else:
-                query["dir"] = "asc"
-            return "/digest?" + urlencode(query)
-
-        total_pages = max(1, (result.total + page_size - 1) // page_size)
-        template = _env.get_template("digest.html")
-        content = template.render(
-            items=result.items,
-            total=result.total,
-            page_size=page_size,
-            page=offset // page_size + 1,
-            total_pages=total_pages,
-            filters=filters,
-            current_sort=sort,
-            current_dir=direction,
-            sort_url=sort_url,
-            prev_url=page_url(max(0, offset - page_size)) if offset > 0 else None,
-            next_url=page_url(offset + page_size) if offset + page_size < result.total else None,
-        )
-        if request.headers.get("x-sc-digger-partial") == "1":
-            return HTMLResponse(_extract_table_region(content))
-        return HTMLResponse(content)
-
-    @app.get("/digest/durchhoeren", response_class=HTMLResponse)
-    def digest_durchhoeren(request: Request):
-        cfg = app.state.cfg
-        result = query_digest(
-            cfg["state"]["db_path"],
-            cfg["state"]["track_db_path"],
-            inbox_dir=(cfg.raw.get("download") or {}).get("inbox_dir"),
-            status_filter="open",
-            feedback="none",
-            limit=MAX_LIMIT,
-        )
-
-        def _feld(it, name, default=None):
-            # Einträge sind je nach Quelle dict oder Objekt.
-            return it.get(name, default) if isinstance(it, dict) else getattr(it, name, default)
-
-        preview_on = stream_preview.preview_enabled(cfg)
-        items_data = []
-        for it in result.items:
-            if _feld(it, "feedback"):
-                continue
-            sc_id = _feld(it, "sc_id")
-            url = _feld(it, "url")
-            if not (isinstance(url, str) and url.lower().startswith(("http://", "https://"))):
-                url = None
-            items_data.append({
-                "sc_id": sc_id,
-                "artist": _feld(it, "artist"),
-                "title": _feld(it, "title", ""),
-                "url": url,
-                "preview_url": f"/api/preview/sc/{sc_id}" if preview_on else None,
-            })
-
-        template = _env.get_template("durchhoeren.html")
-        content = template.render(
-            items=items_data,
-            items_data=items_data,
-            items_json=json.dumps(items_data).replace("</", "<\\/"),
-            total=len(items_data),
-            preview_on=preview_on,
-            editor_available=editor_available,
-        )
-        return HTMLResponse(content)
-
-    # Kaufempfehlungen aus store_items (Issue #338): dieselbe rein lesende Abfrage für
-    # JSON-API und Seite, Bewertungen laufen über das bestehende POST /api/feedback.
-    @app.get("/api/kaufliste")
-    def api_kaufliste(request: Request):
-        params = request.query_params
-        result = query_store_items(
-            app.state.cfg["state"]["track_db_path"],
-            search=params.get("q") or None,
-            feedback=params.get("feedback") or None,
-            limit=_query_int(params.get("limit"), DEFAULT_LIMIT),
-            offset=_query_int(params.get("offset"), 0),
-        )
-        return JSONResponse(result.to_dict())
-
     # Verfügbarkeits-Wächter (Issue #494): liefert alle überwachten Stream-Tracks
     # aus availability_watch rein lesend.
     @app.get("/api/watch")
@@ -1149,151 +535,6 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
             "available_count": available_count,
             "items": items,
         })
-
-    @app.get("/kaufliste", response_class=HTMLResponse)
-    def kaufliste_page(request: Request):
-        params = request.query_params
-        filters = {
-            "q": params.get("q") or "",
-            "feedback": params.get("feedback") or "",
-        }
-        page_size = max(1, min(_query_int(params.get("limit"), DEFAULT_LIMIT), MAX_LIMIT))
-        offset = max(0, _query_int(params.get("offset"), 0))
-        result = query_store_items(
-            app.state.cfg["state"]["track_db_path"],
-            search=filters["q"] or None,
-            feedback=filters["feedback"] or None,
-            limit=page_size,
-            offset=offset,
-        )
-        watched_items = query_watched_tracks(app.state.cfg["state"]["track_db_path"])
-        watched_available_count = sum(1 for x in watched_items if x["is_available"])
-
-        def page_url(new_offset: int) -> str:
-            """Link auf eine andere Seite, aktive Filter bleiben erhalten."""
-            query = {key: value for key, value in filters.items() if value}
-            query["limit"] = str(page_size)
-            if new_offset > 0:
-                query["offset"] = str(new_offset)
-            return "/kaufliste?" + urlencode(query)
-
-        total_pages = max(1, (result.total + page_size - 1) // page_size)
-        template = _env.get_template("kaufliste.html")
-        return HTMLResponse(template.render(
-            items=result.items,
-            total=result.total,
-            page_size=page_size,
-            page=offset // page_size + 1,
-            total_pages=total_pages,
-            filters=filters,
-            prev_url=page_url(max(0, offset - page_size)) if offset > 0 else None,
-            next_url=page_url(offset + page_size) if offset + page_size < result.total else None,
-            watched_items=watched_items,
-            watched_available_count=watched_available_count,
-        ))
-
-    # Quarantäne-Manager (Issue #341): dieselbe rein lesende Abfrage für JSON-API und Seite.
-    # Die Freigabe läuft über den Quarantäne-Pfad von State (wie Bot-Befehl /retry <id>),
-    # nicht über einen Download: der Track wird nur für den nächsten regulären Lauf frei.
-    @app.get("/api/rejected")
-    def api_rejected(request: Request):
-        params = request.query_params
-        return JSONResponse(query_rejected_tracks(
-            app.state.cfg["state"]["db_path"],
-            search=params.get("q") or None,
-            limit=_query_int(params.get("limit"), DEFAULT_LIMIT),
-            offset=_query_int(params.get("offset"), 0),
-        ))
-
-    @app.get("/rejected", response_class=HTMLResponse)
-    def rejected_page(request: Request):
-        params = request.query_params
-        filters = {"q": params.get("q") or ""}
-        page_size = max(1, min(_query_int(params.get("limit"), DEFAULT_LIMIT), MAX_LIMIT))
-        offset = max(0, _query_int(params.get("offset"), 0))
-        result = query_rejected_tracks(
-            app.state.cfg["state"]["db_path"],
-            search=filters["q"] or None,
-            limit=page_size,
-            offset=offset,
-        )
-
-        def page_url(new_offset: int) -> str:
-            """Link auf eine andere Seite, aktive Filter bleiben erhalten."""
-            query = {key: value for key, value in filters.items() if value}
-            query["limit"] = str(page_size)
-            if new_offset > 0:
-                query["offset"] = str(new_offset)
-            return "/rejected?" + urlencode(query)
-
-        total_pages = max(1, (result["total"] + page_size - 1) // page_size)
-        template = _env.get_template("rejected.html")
-        return HTMLResponse(template.render(
-            items=result["items"],
-            total=result["total"],
-            page_size=page_size,
-            page=offset // page_size + 1,
-            total_pages=total_pages,
-            filters=filters,
-            prev_url=page_url(max(0, offset - page_size)) if offset > 0 else None,
-            next_url=(
-                page_url(offset + page_size)
-                if offset + page_size < result["total"] else None
-            ),
-        ))
-
-    @app.get("/api/kuratoren")
-    def api_kuratoren(request: Request):
-        params = request.query_params
-        min_tracks = _query_int(params.get("min_tracks"), 3)
-        limit = _query_int(params.get("limit"), 30)
-        track_db_path = app.state.cfg["state"]["track_db_path"]
-        try:
-            with closing(_connect_readonly(track_db_path)) as db:
-                if not _table_exists(db, "tracks"):
-                    entries = []
-                else:
-                    entries = curator_overview(_ReadOnlyTrackDB(db), min_tracks=min_tracks, limit=limit)
-        except (sqlite3.Error, OSError):
-            entries = []
-        return JSONResponse([
-            {
-                "artist": e.artist,
-                "track_count": e.track_count,
-                "rated_share": e.rated_share,
-                "avg_bpm": e.avg_bpm,
-            }
-            for e in entries
-        ])
-
-    @app.get("/api/kuratoren/kandidaten")
-    def api_kuratoren_kandidaten(request: Request):
-        # Nur die gespeicherte Auswertung lesen; das Mining selbst läuft über das Wartungsgerüst.
-        return JSONResponse(read_candidates(candidates_file(app.state.cfg)))
-
-    @app.get("/kuratoren", response_class=HTMLResponse)
-    def kuratoren_page(request: Request):
-        params = request.query_params
-        min_tracks = _query_int(params.get("min_tracks"), 3)
-        limit = _query_int(params.get("limit"), 30)
-        track_db_path = app.state.cfg["state"]["track_db_path"]
-        try:
-            with closing(_connect_readonly(track_db_path)) as db:
-                if not _table_exists(db, "tracks"):
-                    entries = []
-                else:
-                    entries = curator_overview(_ReadOnlyTrackDB(db), min_tracks=min_tracks, limit=limit)
-        except (sqlite3.Error, OSError):
-            entries = []
-        template = _env.get_template("kuratoren.html")
-        return HTMLResponse(template.render(
-            entries=entries,
-            min_tracks=min_tracks,
-            limit=limit,
-            mining=read_candidates(candidates_file(app.state.cfg)),
-            mining_state=read_task_state(_tasks_path(), "curator-mining"),
-            mining_label=action_labels().get("curator-mining", "Kuratoren-Mining starten"),
-        ))
 
     @app.post("/api/retry")
     async def api_retry(request: Request):
