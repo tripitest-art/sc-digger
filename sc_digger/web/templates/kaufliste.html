@@ -33,16 +33,15 @@
 <div class="card">
   <div class="kaufliste-toolbar">
     <div>
-      <h1 style="margin: 0;">🛒 Kaufliste</h1>
-      <p class="meta" style="margin: 0.25rem 0 0;">
+      <h1 class="m-0">🛒 Kaufliste</h1>
+      <p class="meta mt-1 mb-0">
         Offene Store-Tracks bei Bandcamp und Beatport &middot;
         <strong>{{ total }}</strong> Treffer
         {% if total_pages > 1 %}&middot; Seite {{ page }} von {{ total_pages }}{% endif %}
       </p>
     </div>
-    <a href="/digest" class="btn-page" style="font-size: 0.82rem;">&larr; Zum Digest</a>
   </div>
-  <p class="meta" style="margin-top: 0.6rem; margin-bottom: 0;">
+  <p class="meta mt-2 mb-0">
     Direkt zum Kauf springen oder bewerten: 👍 landet im Reputations-Scoring,
     ⏳ merkt den Track vor, 👎 sortiert ihn aus. Die Bewertung wirkt sofort, ohne Neuladen.
   </p>
@@ -50,8 +49,8 @@
 
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title" style="margin: 0;">Filter &amp; Schnellwahl</h2>
-    <div class="quick-chips" style="margin-bottom: 0;">
+    <h2 class="card-title m-0">Filter &amp; Schnellwahl</h2>
+    <div class="quick-chips mb-0">
       <a href="/kaufliste" class="quick-chip {% if not filters.feedback %}active{% endif %}">Alle</a>
       <a href="/kaufliste?feedback=none" class="quick-chip {% if filters.feedback == 'none' %}active{% endif %}">🆕 Unbewertet</a>
       <a href="/kaufliste?feedback=like" class="quick-chip {% if filters.feedback == 'like' %}active{% endif %}">👍 Likes</a>
@@ -87,7 +86,7 @@
 
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title" style="margin: 0;">Offene Store-Tracks</h2>
+    <h2 class="card-title m-0">Offene Store-Tracks</h2>
   </div>
   <div class="table-scroll">
   <table>
@@ -104,7 +103,7 @@
     <tbody>
       {% for item in items %}
       <tr class="{% if item.done_at %}is-done{% endif %}" data-sc-id="{{ item.sc_id }}">
-        <td style="font-weight: 600;">{% if item.sc_id %}<a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.artist or "—" }}</a>{% else %}{{ item.artist or "—" }}{% endif %}</td>
+        <td class="fw-600">{% if item.sc_id %}<a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.artist or "—" }}</a>{% else %}{{ item.artist or "—" }}{% endif %}</td>
         <td><strong>{% if item.sc_id %}<a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.title }}</a>{% else %}{{ item.title }}{% endif %}</strong></td>
         <td style="white-space: nowrap;">
           {# Nur http/https verlinken: purchase_url stammt aus fremden Feeds. #}
@@ -181,8 +180,8 @@
 <div class="card" id="watch" data-watch-section>
   <div class="card-header">
     <div>
-      <h2 class="card-title" style="margin: 0;">Verfügbarkeits-Wächter</h2>
-      <p class="meta" style="margin: 0.25rem 0 0;">
+      <h2 class="card-title m-0">Verfügbarkeits-Wächter</h2>
+      <p class="meta mt-1 mb-0">
         Überwachte 👍-Stream-Tracks ohne Original &middot;
         <strong>{{ (watched_items or [])|length }}</strong> Tracks überwacht
         {% if watched_available_count and watched_available_count > 0 %}
@@ -205,7 +204,7 @@
     <tbody>
       {% for w in (watched_items or []) %}
       <tr>
-        <td style="font-weight: 600;">{{ w.artist or "—" }}</td>
+        <td class="fw-600">{{ w.artist or "—" }}</td>
         <td><strong>{{ w.title or ("Track #" ~ w.sc_id) }}</strong></td>
         <td>
           {% if w.is_available %}

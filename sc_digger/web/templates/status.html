@@ -84,6 +84,45 @@
   .ops-card {
     margin-top: 1.5rem;
   }
+  .grid-cards {
+    grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
+  }
+  .ops-toggle {
+    margin-top: 0.25rem;
+  }
+  .ops-toggle-summary {
+    cursor: pointer;
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.35rem 0.75rem;
+    border-radius: 6px;
+    background-color: var(--bg-card-subtle);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    font-size: 0.84rem;
+    font-weight: 500;
+    user-select: none;
+  }
+  .ops-toggle-summary:hover {
+    color: var(--text-main);
+    border-color: var(--border-hover, var(--border));
+  }
+  .ops-toggle-summary::-webkit-details-marker {
+    display: none;
+  }
+  .ops-toggle-summary::before {
+    content: "▸";
+    font-size: 0.75rem;
+    transition: transform 0.15s ease;
+  }
+  .ops-toggle[open] > .ops-toggle-summary::before {
+    transform: rotate(90deg);
+  }
+  .ops-toggle-body {
+    margin-top: 0.85rem;
+  }
   .ops-item-row {
     display: flex;
     justify-content: space-between;
@@ -182,7 +221,7 @@
       <span class="meta">Stand: <span class="mono">{{ snap.generated_at }}</span> UTC &middot; Auto-Refresh 60s</span>
       {% if snap.version.commit %}
       <span class="version-tag">
-        🔖 Version: {{ snap.version.commit }}{% if snap.version.deployed_at %} &middot; deployt {{ snap.version.deployed_at }}{% endif %}
+        Version: {{ snap.version.commit }}{% if snap.version.deployed_at %} &middot; deployt {{ snap.version.deployed_at }}{% endif %}
       </span>
       {% endif %}
     </div>
@@ -200,12 +239,12 @@
     {% if snap.healthy %}
     <div class="status-pill ok" title="System läuft stabil: Letzte Läufe waren erfolgreich und die Datenbanken sind intakt.">
       <span class="dot"></span>
-      <span class="ampel ok">&#9679; gesund</span>
+      <span class="ampel ok">gesund</span>
     </div>
     {% else %}
     <div class="status-pill warn" title="Achtung: Mindestens 2 Läufe in Folge fehlgeschlagen, 0 Rohtreffer oder letzter Lauf älter als 36h.">
       <span class="dot"></span>
-      <span class="ampel warn">&#9679; Achtung</span>
+      <span class="ampel warn">Achtung</span>
     </div>
     {% endif %}
 
@@ -230,7 +269,7 @@
   <!-- Letzter Discover Lauf -->
   <div class="card">
     <div class="card-header">
-      <h2 class="card-title">🔍 Letzter discover-Lauf</h2>
+      <h2 class="card-title">Letzter discover-Lauf</h2>
       {% if snap.last_discover %}
         {% if snap.last_discover.ok %}
         <span class="status-pill ok pill-sm">ok</span>
@@ -243,9 +282,7 @@
     {% if snap.last_discover %}
     <p class="meta mt-0 mb-4">
       <span class="mono">{{ snap.last_discover.finished_at }}</span> UTC &middot;
-      {% if snap.last_discover.ok %}ok{% else %}<span class="warn">Fehler</span>{% endif %} &middot;
-      Rohtreffer: {{ snap.last_discover.found }} &middot;
-      Alter: {{ snap.last_discover_age_hours }} h
+      {% if snap.last_discover.ok %}ok{% else %}<span class="warn">Fehler</span>{% endif %}
     </p>
 
     <div class="stat-grid grid-2col">
@@ -273,10 +310,9 @@
   <!-- Inbox -->
   <div class="card">
     <div class="card-header">
-      <h2 class="card-title">📥 Inbox</h2>
+      <h2 class="card-title">Inbox</h2>
       <span class="badge badge-ok">bereit für Rekordbox &middot; −8.5 LUFS</span>
     </div>
-    <p class="mt-0 mb-035 fw-500">{{ snap.inbox_total }} Track(s) mit Status inbox.</p>
     <p class="meta mt-0 mb-4">
       Geprüfte, pegelnormalisierte und mit BPM/Key/Cues getaggte Originale in <code>/music/inbox</code>, bereit für Rekordbox.
     </p>
@@ -294,7 +330,7 @@
   <!-- KI-Workstation & Job-Queue -->
   <div class="card">
     <div class="card-header">
-      <h2 class="card-title">⚡ KI-Workstation &amp; Job-Queue</h2>
+      <h2 class="card-title">KI-Workstation &amp; Job-Queue</h2>
       {% if snap.job_summary and snap.job_summary.workstation_active %}
       <span class="status-pill ok pill-sm">Workstation aktiv</span>
       {% else %}
@@ -350,8 +386,7 @@
   <!-- Sammlung & Track-DB -->
   <div class="card">
     <div class="card-header">
-      <h2 class="card-title">🏛️ Sammlung &amp; Track-DB</h2>
-      <a href="/tracks" class="fs-80 fw-500">Track-Explorer &rarr;</a>
+      <h2 class="card-title">Sammlung &amp; Track-DB</h2>
     </div>
     <p class="meta mt-0 mb-3">
       Sammlung in <code>/music/Schranz</code> (schreibgeschützt) &amp; Inbox durchsuchen.
@@ -401,7 +436,7 @@
   <!-- Wochenstatistik -->
   <div class="card">
     <div class="card-header">
-      <h2 class="card-title">📊 Wochenstatistik ({{ snap.stats.days }} Tage)</h2>
+      <h2 class="card-title">Wochenstatistik ({{ snap.stats.days }} Tage)</h2>
       <span class="badge badge-info">Pipeline-Funnel</span>
     </div>
     <ul class="stat-kv-list">
@@ -463,7 +498,7 @@
 <!-- Wochenüberblick: unveränderter Text des Telegram-Digests plus Balkendiagramm -->
 <div class="card mt-2" id="wochenueberblick">
   <div class="card-header">
-    <h2 class="card-title">📊 Woche im Überblick</h2>
+    <h2 class="card-title">Woche im Überblick</h2>
     <span class="badge badge-info">Telegram-Digest</span>
   </div>
   {% if wochenueberblick %}
@@ -543,7 +578,7 @@
 <!-- Letzte Läufe -->
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title">🕒 Letzte Läufe</h2>
+    <h2 class="card-title">Letzte Läufe</h2>
     <span class="meta">Jüngste 10 Ausführungen über alle Modi</span>
   </div>
   <div class="table-scroll">
@@ -585,43 +620,51 @@
   <div class="card-header">
     <h2 class="card-title">Betrieb</h2>
   </div>
-  {% if ops %}
-  <div class="stat-kv-list">
-    {% for item in ops %}
-    <div class="ops-item-row">
-      <div class="ops-item-head">
-        <span class="fw-600">{{ item.label }}</span>
-        {% if item.state == "ok" %}
-        <span class="ops-badge ops-ok">OK</span>
-        {% elif item.state == "warn" %}
-        <span class="ops-badge ops-warn">Warnung</span>
-        {% else %}
-        <span class="ops-badge ops-off">Aus</span>
-        {% endif %}
+  {% set has_warn = (ops | selectattr("state", "equalto", "warn") | list | length > 0) if ops else false %}
+  <details class="ops-toggle"{% if has_warn %} open{% endif %}>
+    <summary class="ops-toggle-summary">
+      {% if has_warn %}Warnungen vorhanden &ndash; Details anzeigen{% else %}Alle Dienste OK{% endif %}
+    </summary>
+    <div class="ops-toggle-body">
+      {% if ops %}
+      <div class="stat-kv-list">
+        {% for item in ops %}
+        <div class="ops-item-row">
+          <div class="ops-item-head">
+            <span class="fw-600">{{ item.label }}</span>
+            {% if item.state == "ok" %}
+            <span class="ops-badge ops-ok">OK</span>
+            {% elif item.state == "warn" %}
+            <span class="ops-badge ops-warn">Warnung</span>
+            {% else %}
+            <span class="ops-badge ops-off">Aus</span>
+            {% endif %}
+          </div>
+          <div class="meta">{{ item.text }}</div>
+          {% if item.state != "ok" and item.settings_href and editor_available %}
+          <a href="{{ item.settings_href }}" class="meta meta-sm" data-ops-link="{{ item.key }}">Einstellen →</a>
+          {% elif item.state != "ok" and item.key == "backup" %}
+          <span class="meta meta-sm" data-ops-link="backup">Einrichtung: BETRIEB.md, Abschnitt „Sicherung und Wiederherstellung“</span>
+          {% endif %}
+        </div>
+        {% endfor %}
       </div>
-      <div class="meta">{{ item.text }}</div>
-      {% if item.state != "ok" and item.settings_href and editor_available %}
-      <a href="{{ item.settings_href }}" class="meta meta-sm" data-ops-link="{{ item.key }}">Einstellen →</a>
-      {% elif item.state != "ok" and item.key == "backup" %}
-      <span class="meta meta-sm" data-ops-link="backup">Einrichtung: BETRIEB.md, Abschnitt „Sicherung und Wiederherstellung“</span>
+      {% endif %}
+      {% if maintenance %}
+      <div class="card" id="maintenance-card">
+        <div class="card-header"><h2 class="card-title">🛠️ Wartung</h2></div>
+        {% for action, item in maintenance.items() %}
+        <div class="mt-2">
+          <button type="button" class="btn-page" data-action="{{ action }}">{{ item.label }}</button>
+          <span class="meta meta-sm" id="maintenance-{{ action }}" role="status" aria-live="polite">
+            {% if item.state %}{{ item.state.state }}{% if item.state.finished_at %} &middot; {{ item.state.finished_at }}{% elif item.state.started_at %} &middot; seit {{ item.state.started_at }}{% endif %}{% if item.state.message %} &middot; {{ item.state.message }}{% endif %}{% endif %}
+          </span>
+        </div>
+        {% endfor %}
+      </div>
       {% endif %}
     </div>
-    {% endfor %}
-  </div>
-  {% endif %}
-  {% if maintenance %}
-  <div class="card" id="maintenance-card">
-    <div class="card-header"><h2 class="card-title">🛠️ Wartung</h2></div>
-    {% for action, item in maintenance.items() %}
-    <div class="mt-2">
-      <button type="button" class="btn-page" data-action="{{ action }}">{{ item.label }}</button>
-      <span class="meta meta-sm" id="maintenance-{{ action }}" role="status" aria-live="polite">
-        {% if item.state %}{{ item.state.state }}{% if item.state.finished_at %} &middot; {{ item.state.finished_at }}{% elif item.state.started_at %} &middot; seit {{ item.state.started_at }}{% endif %}{% if item.state.message %} &middot; {{ item.state.message }}{% endif %}{% endif %}
-      </span>
-    </div>
-    {% endfor %}
-  </div>
-  {% endif %}
+  </details>
 </div>
 
 <script>
