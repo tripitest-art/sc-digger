@@ -328,12 +328,12 @@
     <h2 class="card-title m-0">Filter &amp; Schnellwahl</h2>
     <div class="quick-chips">
       <a href="/tracks" class="quick-chip {% if not filters.status and not filters.adopted and not filters.breakdown_max and not filters.quality %}active{% endif %}">Alle</a>
-      <a href="/tracks?status=inbox" class="quick-chip {% if filters.status == 'inbox' %}active{% endif %}">📥 Inbox (DJ-Ready)</a>
-      <a href="/tracks?status=archive" class="quick-chip {% if filters.status == 'archive' %}active{% endif %}">🏛️ Sammlung</a>
-      <a href="/tracks?adopted=1" class="quick-chip {% if filters.adopted == '1' %}active{% endif %}">⭐ Übernommen</a>
-      <a href="/tracks?breakdown_max=0.15" class="quick-chip {% if filters.breakdown_max == '0.15' %}active{% endif %}">⚡ Peaktime (&le;15% Break)</a>
-      <a href="/tracks?quality=fake_transcode" class="quick-chip {% if filters.quality == 'fake_transcode' %}active{% endif %}">🚫 Fake-Transcodes</a>
-      <a href="/tracks?status=inbox&amp;taste_min=0.7" class="quick-chip {% if filters.status == 'inbox' and filters.taste_min == '0.7' %}active{% endif %}">💚 Mein Geschmack (&ge;70%)</a>
+      <a href="/tracks?status=inbox" class="quick-chip {% if filters.status == 'inbox' %}active{% endif %}">{{ icon("inbox", 14) }} Inbox (DJ-Ready)</a>
+      <a href="/tracks?status=archive" class="quick-chip {% if filters.status == 'archive' %}active{% endif %}">{{ icon("landmark", 14) }} Sammlung</a>
+      <a href="/tracks?adopted=1" class="quick-chip {% if filters.adopted == '1' %}active{% endif %}">{{ icon("star", 14) }} Übernommen</a>
+      <a href="/tracks?breakdown_max=0.15" class="quick-chip {% if filters.breakdown_max == '0.15' %}active{% endif %}">{{ icon("match", 14) }} Peaktime (&le;15% Break)</a>
+      <a href="/tracks?quality=fake_transcode" class="quick-chip {% if filters.quality == 'fake_transcode' %}active{% endif %}">{{ icon("ban", 14) }} Fake-Transcodes</a>
+      <a href="/tracks?status=inbox&amp;taste_min=0.7" class="quick-chip {% if filters.status == 'inbox' and filters.taste_min == '0.7' %}active{% endif %}">{{ icon("heart", 14) }} Mein Geschmack (&ge;70%)</a>
     </div>
   </div>
   <form class="filter-form" method="get" action="/tracks">
