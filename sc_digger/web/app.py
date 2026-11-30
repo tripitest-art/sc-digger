@@ -26,7 +26,7 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -40,11 +40,10 @@ from fastapi.responses import (
     RedirectResponse,
     Response,
 )
-from starlette.concurrency import run_in_threadpool
 from starlette.routing import request_response
 
 from .. import rekordbox
-from ..db import FEEDBACK_VALUES, TrackDB
+from ..db import TrackDB
 from ..health import Health
 from ..models import Config
 from ..pipeline import classify_download, dedupe, estimate_bpm
@@ -66,7 +65,6 @@ from .common import (
     _ScanLinkError,
     _TEMPLATES,
     _TRUES,
-    _UPLOAD_OVERHEAD_BYTES,
     _audio_response,
     _check_auth,
     _env,
@@ -84,8 +82,6 @@ from .common import (
     _xml_filename,
     client_key,
 )
-from .audit_page import read_last_report
-from .glossary import GLOSSAR, STATUS_BADGES
 from .configedit import (
     apply_form,
     diff_config,
@@ -105,17 +101,12 @@ from .database import (
     get_collection_overview,
     query_digest,
     query_watched_tracks,
-    retry_quarantined_track,
-    save_match_override,
-    save_track_feedback,
 )
 from .intake import MAX_UPLOAD_BYTES, process_uploaded_audio
 from .ops import collect_ops
 from .routes import register as register_routes
 from .routes.mix import render_set_xml
 from .routes.tracks import FILTER_LABELS, active_filter_chips, match_url
-from .smartlist_page import collect_smartlists, smartlist_m3u8, tracks_for_smartlist
-from .statistik import collect_statistics
 from .status import _read_active_alerts, change_badge, collect_status, weekly_chart_bars
 from .tasks import action_labels, default_runners, read_task_state, start_task
 from .today import VISIT_COOKIE, collect_today, next_visit_state
@@ -294,9 +285,6 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
 
     def _tasks_path() -> Path:
         return Path(app.state.cfg["state"]["db_path"]).parent / "web-tasks.json"
-
-    def _audit_report_path() -> Path:
-        return Path(app.state.cfg["state"]["db_path"]).parent / "audit-report.html"
 
     app.state.password = password
     app.state.allow_anonymous = allow_anonymous
@@ -491,39 +479,6 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
             _r.endpoint = tracks_page
             _r.app = request_response(tracks_page)
 
-    @app.post("/api/check-url")
-    async def api_check_url(request: Request):
-        # On-Demand-URL-Scanner (Issue #231): beliebiger SoundCloud-Link -> Trefferliste als JSON.
-        # Origin-Prüfung wie bei den übrigen POST-Routen, obwohl hier nichts geschrieben wird.
-        if not _same_origin(request):
-            return JSONResponse({"ok": False, "error": "Ungültige Herkunft"}, status_code=403)
-        try:
-            payload = await request.json()
-        except Exception:
-            return JSONResponse({"ok": False, "error": "Ungültiges JSON"}, status_code=400)
-        if not isinstance(payload, dict):
-            return JSONResponse({"ok": False, "error": "Ungültiger Payload"}, status_code=400)
-        url = str(payload.get("url") or "").strip()
-        if not url:
-            return JSONResponse(
-                {"ok": False, "error": "Kein SoundCloud-Link angegeben"}, status_code=400
-            )
-        try:
-            # Threadpool: _scan_url macht mehrere blockierende Netzwerkaufrufe, die sonst die
-            # Event-Loop (und damit die ganze App) anhalten.
-            result = await run_in_threadpool(_scan_url, app.state.cfg, url)
-        except _ScanLinkError:
-            return JSONResponse(
-                {"ok": False, "error": _SCAN_NOT_TRACK_OR_PLAYLIST}, status_code=422
-            )
-        except Exception as exc:  # SoundCloud-Fehler, Netz, Client-ID: feste Meldung (Regel 7);
-            # Ausnahmetexte enthalten URLs und gehören nur geschwärzt ins Log.
-            log.warning("URL-Scanner fehlgeschlagen: %s", redact(exc))
-            return JSONResponse(
-                {"ok": False, "error": "SoundCloud-Abfrage fehlgeschlagen"}, status_code=502
-            )
-        return JSONResponse({"ok": True, **result})
-
     # Verfügbarkeits-Wächter (Issue #494): liefert alle überwachten Stream-Tracks
     # aus availability_watch rein lesend.
     @app.get("/api/watch")
@@ -535,331 +490,6 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
             "available_count": available_count,
             "items": items,
         })
-
-    @app.post("/api/retry")
-    async def api_retry(request: Request):
-        if not _same_origin(request):
-            return JSONResponse({"ok": False, "error": "Ungültige Herkunft"}, status_code=403)
-        try:
-            payload = await request.json()
-        except Exception:
-            return JSONResponse({"ok": False, "error": "Ungültiges JSON"}, status_code=400)
-        if not isinstance(payload, dict):
-            return JSONResponse({"ok": False, "error": "Ungültiger Payload"}, status_code=400)
-        track_id = payload.get("track_id")
-        if track_id is None or isinstance(track_id, bool):
-            return JSONResponse(
-                {"ok": False, "error": "track_id muss eine Zahl sein"}, status_code=400
-            )
-        try:
-            track_id_int = int(track_id)
-        except (TypeError, ValueError):
-            return JSONResponse(
-                {"ok": False, "error": "track_id muss eine Zahl sein"}, status_code=400
-            )
-        if retry_quarantined_track(app.state.cfg["state"]["db_path"], track_id_int):
-            return JSONResponse({"ok": True})
-        return JSONResponse({"ok": False, "error": "Track nicht in Quarantäne"})
-
-    # Interaktive Bewertung aus dem Web (Issue #229): derselbe Speicherpfad wie die
-    # Telegram-Buttons (bot.py), damit Digest-Historie, /mix und Statistik dasselbe Feedback
-    # sehen. Origin-Prüfung wie beim Konfigeditor, weil die Route schreibt (CSRF).
-    @app.post("/api/feedback")
-    async def api_feedback(request: Request):
-        if not _same_origin(request):
-            return JSONResponse({"ok": False, "error": "Ungültige Herkunft"}, status_code=403)
-        try:
-            payload = await request.json()
-        except Exception:
-            return JSONResponse({"ok": False, "error": "Ungültiges JSON"}, status_code=400)
-        if not isinstance(payload, dict):
-            return JSONResponse({"ok": False, "error": "Ungültiger Payload"}, status_code=400)
-        value = payload.get("value")
-        sc_id = payload.get("sc_id")
-        if value not in FEEDBACK_VALUES or isinstance(sc_id, bool):
-            return JSONResponse(
-                {"ok": False, "error": "value muss like/dislike/later sein, sc_id eine Zahl"},
-                status_code=400,
-            )
-        try:
-            sc_id_int = int(sc_id)
-        except (TypeError, ValueError):
-            return JSONResponse({"ok": False, "error": "Ungültige sc_id"}, status_code=400)
-        if not save_track_feedback(app.state.cfg["state"]["track_db_path"], sc_id_int, str(value)):
-            return JSONResponse(
-                {"ok": False, "sc_id": sc_id_int, "value": str(value)}, status_code=500
-            )
-        return JSONResponse({"ok": True, "sc_id": sc_id_int, "value": str(value)})
-
-    # Matcher-Korrektur aus dem Web-Dashboard (Issue #498): schreibt dieselbe
-    # Tabelle match_overrides wie die Telegram-Befehle /is_duplicate und /not_duplicate.
-    # Origin-Prüfung wie beim Feedback (CSRF-Schutz).
-    @app.post("/api/match-override")
-    async def api_match_override(request: Request):
-        if not _same_origin(request):
-            return JSONResponse({"ok": False, "error": "Ungültige Herkunft"}, status_code=403)
-        try:
-            payload = await request.json()
-        except Exception:
-            return JSONResponse({"ok": False, "error": "Ungültiges JSON"}, status_code=400)
-        if not isinstance(payload, dict):
-            return JSONResponse({"ok": False, "error": "Ungültiger Payload"}, status_code=400)
-        sc_id = payload.get("sc_id")
-        override_type = payload.get("override_type")
-        if (
-            override_type not in ("already_in_collection", "not_duplicate", "clear")
-            or isinstance(sc_id, bool)
-            or not isinstance(sc_id, int)
-        ):
-            return JSONResponse(
-                {"ok": False, "error": "Ungültige Parameter"},
-                status_code=400,
-            )
-        if not save_match_override(
-            app.state.cfg["state"]["track_db_path"], sc_id, str(override_type)
-        ):
-            return JSONResponse(
-                {"ok": False, "sc_id": sc_id, "override_type": override_type},
-                status_code=500,
-            )
-        return JSONResponse({"ok": True, "sc_id": sc_id, "override_type": override_type})
-
-    # Datei-Upload in den Eingangsordner (Issue #230, Gate-Assistent): Stephan legt Dateien
-    # ab, die er nach einem Gate (Hypeddit, Droploud, …) selbst am PC geholt hat. Der Upload
-    # umgeht das Gate nicht, er ersetzt nur das Kopieren in den Eingangsordner; die Prüfung
-    # läuft danach wie beim täglichen Lauf über main.finish_file. Origin-Prüfung wie beim
-    # Feedback, weil die Route schreibt (CSRF).
-    @app.get("/intake", response_class=HTMLResponse)
-    def intake_page(request: Request):
-        template = _env.get_template("intake.html")
-        return HTMLResponse(template.render(
-            results=None,
-            summary=None,
-            ok=None,
-        ))
-
-    @app.post("/api/upload-intake")
-    async def api_upload_intake(request: Request):
-        if not _same_origin(request):
-            return JSONResponse({"ok": False, "error": "Ungültige Herkunft"}, status_code=403)
-        # Vor dem Einlesen prüfen: request.form() spoolt den ganzen Body in eine Temp-Datei.
-        # Der Header allein ist nicht verlässlich (fehlt bei Chunked), darum zählt
-        # process_uploaded_audio beim Kopieren noch einmal mit.
-        declared = request.headers.get("content-length")
-        if declared is not None:
-            try:
-                declared_bytes = int(declared)
-            except ValueError:
-                return JSONResponse({"ok": False, "error": "Ungültige Content-Length"}, status_code=400)
-            if declared_bytes > MAX_UPLOAD_BYTES + _UPLOAD_OVERHEAD_BYTES:
-                return JSONResponse(
-                    {"ok": False, "error": "Datei zu groß"}, status_code=413
-                )
-        try:
-            form = await request.form()
-        except Exception:
-            return JSONResponse({"ok": False, "error": "Kein Multipart-Formular"}, status_code=400)
-
-        # Nimmt mehrere Dateien im wiederholten Feld "files" entgegen; das alte Einzelfeld "file"
-        # bleibt gültig.
-        uploads: list[Any] = []
-        for key, value in form.multi_items():
-            if key in ("files", "file") and hasattr(value, "file"):
-                uploads.append(value)
-
-        if not uploads:
-            return JSONResponse(
-                {"ok": False, "error": "Feld 'file' mit einer Audiodatei fehlt"}, status_code=400
-            )
-
-        # Prüfung vor der Verarbeitung: Summe der Dateigrößen darf MAX_UPLOAD_BYTES nicht überschreiten
-        total_bytes = 0
-        for u in uploads:
-            sz = getattr(u, "size", None)
-            if sz is None and hasattr(u.file, "seek") and hasattr(u.file, "tell"):
-                try:
-                    pos = u.file.tell()
-                    u.file.seek(0, 2)
-                    sz = u.file.tell()
-                    u.file.seek(pos)
-                except Exception:
-                    sz = 0
-            total_bytes += (sz or 0)
-
-        if total_bytes > MAX_UPLOAD_BYTES:
-            return JSONResponse(
-                {"ok": False, "error": "Summe der Dateien übersteigt Grenze"}, status_code=413
-            )
-
-        # Reihenfolge: in der Reihenfolge der Anfrage, nacheinander im Threadpool
-        results = []
-        for u in uploads:
-            res = await run_in_threadpool(
-                process_uploaded_audio, u.file, u.filename or "", app.state.cfg
-            )
-            results.append(res)
-
-        results_dicts = [asdict(r) for r in results]
-        ok_count = sum(1 for r in results if r.ok)
-        rej_count = sum(1 for r in results if not r.ok and r.status == "rejected")
-        err_count = sum(1 for r in results if not r.ok and r.status != "rejected")
-
-        all_ok = (ok_count == len(results)) and len(results) > 0
-        summary = {"ok": ok_count, "rejected": rej_count, "error": err_count}
-
-        # Gate-Upload aus der Digest-Zeile (#664): Die Marke „erledigt" gibt es nur, wenn
-        # wirklich alles eingeordnet wurde; sonst bleibt das Gate offen und der Nutzer sieht
-        # den Fehler. Ein Fehler beim Markieren darf den bereits eingeordneten Upload nicht
-        # kippen, die Datei liegt dann schon in der Inbox.
-        sc_id_raw = form.get("sc_id")
-        sc_id_text = sc_id_raw.strip() if isinstance(sc_id_raw, str) else ""
-        gate_done = False
-        if all_ok and sc_id_text.isdigit():
-            try:
-                with TrackDB(app.state.cfg["state"]["track_db_path"]) as db:
-                    db.mark_gate_item_done(int(sc_id_text), True)
-                gate_done = True
-            except Exception as exc:  # noqa: BLE001
-                logging.getLogger(__name__).warning(
-                    "Gate %s nach Upload nicht als erledigt markiert: %s", sc_id_text, redact(str(exc))
-                )
-
-        if all_ok:
-            status_code = 200
-        elif ok_count > 0:
-            status_code = 207
-        elif any(r.status == "too_large" for r in results) and (len(results) == 1 or all(r.status == "too_large" for r in results)):
-            status_code = 413
-        else:
-            status_code = 422
-
-        # HTML-Fallback für Formularabsendung ohne JavaScript
-        if request.headers.get("sec-fetch-dest") == "document":
-            template = _env.get_template("intake.html")
-            return HTMLResponse(
-                template.render(
-                    results=results_dicts,
-                    summary=summary,
-                    ok=all_ok,
-                ),
-                status_code=status_code,
-            )
-
-        response_data: dict[str, Any] = {
-            "ok": all_ok,
-            "results": results_dicts,
-            "summary": summary,
-        }
-        if gate_done:
-            response_data["gate_done"] = True
-        # Abwärtskompatibilität für alte Tests und Einzelaufrufe
-        if results_dicts:
-            first = results_dicts[0]
-            response_data["filename"] = first.get("filename")
-            response_data["status"] = first.get("status")
-            response_data["message"] = first.get("message")
-            response_data["dest_path"] = first.get("dest_path")
-            response_data["bpm"] = first.get("bpm")
-            response_data["key_camelot"] = first.get("key_camelot")
-
-        return JSONResponse(response_data, status_code=status_code)
-
-    @app.get("/smartlists", response_class=HTMLResponse)
-    def smartlists_page(request: Request):
-        track_db_path = app.state.cfg["state"]["track_db_path"]
-        rows = collect_smartlists(track_db_path)
-        template = _env.get_template("smartlists.html")
-        return HTMLResponse(template.render(rows=rows))
-
-    @app.get("/api/smartlists")
-    def api_smartlists(request: Request):
-        track_db_path = app.state.cfg["state"]["track_db_path"]
-        rows = collect_smartlists(track_db_path)
-        return JSONResponse([
-            {
-                "name": r.name,
-                "rule_count": r.rule_count,
-                "match_count": r.match_count,
-            }
-            for r in rows
-        ])
-
-    @app.get("/smartlists/{name}.m3u8")
-    def smartlist_m3u8_export(name: str):
-        track_db_path = app.state.cfg["state"]["track_db_path"]
-        tracks = tracks_for_smartlist(track_db_path, name)
-        if tracks is None:
-            return PlainTextResponse("Smartlist nicht gefunden", status_code=404)
-        content = smartlist_m3u8(tracks)
-        return Response(content=content, media_type="audio/x-mpegurl")
-
-    @app.get("/statistik", response_class=HTMLResponse)
-    def statistik_page(request: Request):
-        raw_days = request.query_params.get("days")
-        if raw_days is None or raw_days == "":
-            days = 7
-        else:
-            try:
-                days = int(raw_days)
-            except (ValueError, TypeError):
-                days = -1
-        try:
-            track_db_path = app.state.cfg["state"]["track_db_path"]
-            state_db_path = app.state.cfg["state"]["db_path"]
-            daten = collect_statistics(track_db_path, state_db_path, days=days)
-        except ValueError:
-            return PlainTextResponse(
-                "Zeitfenster muss zwischen 1 und 365 Tagen liegen.",
-                status_code=400,
-            )
-        template = _env.get_template("statistik.html")
-        return HTMLResponse(template.render(daten=daten))
-
-    @app.get("/api/statistik")
-    def api_statistik(request: Request):
-        raw_days = request.query_params.get("days")
-        if raw_days is None or raw_days == "":
-            days = 7
-        else:
-            try:
-                days = int(raw_days)
-            except (ValueError, TypeError):
-                days = -1
-        try:
-            track_db_path = app.state.cfg["state"]["track_db_path"]
-            state_db_path = app.state.cfg["state"]["db_path"]
-            daten = collect_statistics(track_db_path, state_db_path, days=days)
-        except ValueError:
-            return JSONResponse(
-                {"error": "Zeitfenster muss zwischen 1 und 365 Tagen liegen."},
-                status_code=400,
-            )
-        return JSONResponse(daten)
-
-    @app.get("/audit", response_class=HTMLResponse)
-    def audit_page(request: Request):
-        report = read_last_report(_audit_report_path())
-        task_state = read_task_state(_tasks_path(), "audit")
-        action_label = action_labels().get("audit", "Sammlungs-Audit starten")
-        template = _env.get_template("audit.html")
-        return HTMLResponse(template.render(
-            report=report,
-            task_state=task_state,
-            action_label=action_label,
-        ))
-
-    @app.get("/api/audit/report")
-    def api_audit_report(request: Request):
-        report_path = _audit_report_path()
-        if not report_path.is_file():
-            return PlainTextResponse("Kein Audit-Bericht vorhanden", status_code=404)
-        return RedirectResponse(url="/audit-report.html", status_code=307)
-
-    @app.get("/glossar", response_class=HTMLResponse)
-    def glossar_page(request: Request):
-        # Rendert direkt aus glossary.py: keine zweite Pflege neben docs/glossar.md.
-        template = _env.get_template("glossar.html")
-        return HTMLResponse(template.render(glossar=GLOSSAR, status_badges=STATUS_BADGES))
 
     if base_path is None or local_path is None:
         return app

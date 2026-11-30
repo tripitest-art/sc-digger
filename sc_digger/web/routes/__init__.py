@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .. import navigation, timefmt
-from . import digest, hilfe, jobs, mix, mixesdb, preview, track_detail, tracks
+from . import digest, hilfe, intake, jobs, mix, mixesdb, preview, reports, track_detail, tracks
 
 BEREICHE = ("status", "tracks", "mix", "digest", "intake", "config")
 
@@ -24,3 +24,5 @@ def register(app) -> None:
     jobs.register(app)
     mix.register(app)
     digest.register(app)
+    intake.register(app)
+    reports.register(app)
