@@ -154,9 +154,9 @@
     <h2 class="card-title m-0">Filter &amp; Schnellwahl</h2>
     <div class="quick-chips mb-0">
       <a href="/digest" class="quick-chip {% if not filters.status and not filters.download_kind and not filters.feedback %}active{% endif %}">Alle</a>
-      <a href="/digest?status=open" class="quick-chip {% if filters.status == 'open' and not filters.download_kind %}active{% endif %}">🆕 Offen</a>
+      <a href="/digest?status=open" class="quick-chip {% if filters.status == 'open' and not filters.download_kind %}active{% endif %}">{{ icon("sparkles", 14) }} Offen</a>
       <a href="/digest?download_kind=gate&amp;status=open" class="quick-chip {% if filters.download_kind == 'gate' %}active{% endif %}">⏳ Gates</a>
-      <a href="/digest?download_kind=native" class="quick-chip {% if filters.download_kind == 'native' %}active{% endif %}">💾 Originale</a>
+      <a href="/digest?download_kind=native" class="quick-chip {% if filters.download_kind == 'native' %}active{% endif %}">{{ icon("save", 14) }} Originale</a>
       <a href="/digest?download_kind=store" class="quick-chip {% if filters.download_kind == 'store' %}active{% endif %}">🛒 Store</a>
       <a href="/digest?feedback=like" class="quick-chip {% if filters.feedback == 'like' %}active{% endif %}">👍 Likes</a>
       <a href="/digest?feedback=later" class="quick-chip {% if filters.feedback == 'later' %}active{% endif %}">⏳ Später</a>

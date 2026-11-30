@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 
 {% block title %}Status – sc-digger{% endblock %}
 {% block nav_status %}active{% endblock %}
@@ -226,10 +227,10 @@
       {% endif %}
     </div>
     <div class="quick-actions">
-      <a href="/tracks?status=inbox" class="btn-page">📥 Inbox öffnen ({{ snap.inbox_total }})</a>
-      <a href="/digest?status=open" class="btn-page">🔎 Offene Entdeckungen</a>
-      <a href="/mix" class="btn-page">🎛️ Harmonischer Set-Builder</a>
-      <a href="/intake" class="btn-page">⬆️ Dateien hochladen</a>
+      <a href="/tracks?status=inbox" class="btn-page">{{ icon("inbox", 14) }} Inbox öffnen ({{ snap.inbox_total }})</a>
+      <a href="/digest?status=open" class="btn-page">{{ icon("search", 14) }} Offene Entdeckungen</a>
+      <a href="/mix" class="btn-page">{{ icon("sliders", 14) }} Harmonischer Set-Builder</a>
+      <a href="/intake" class="btn-page">{{ icon("upload", 14) }} Dateien hochladen</a>
       <button type="button" id="rekordbox-sync" class="btn-page">Rekordbox-XML neu schreiben</button>
       <span id="rekordbox-sync-status" role="status" aria-live="polite"></span>
     </div>
@@ -249,7 +250,7 @@
     {% endif %}
 
     {% if editor_available %}
-    <a href="/config" class="btn-page fs-80">⚙️ Konfiguration bearbeiten &rarr;</a>
+    <a href="/config" class="btn-page fs-80">{{ icon("settings", 14) }} Konfiguration bearbeiten &rarr;</a>
     {% endif %}
   </div>
 
