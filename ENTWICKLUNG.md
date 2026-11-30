@@ -219,11 +219,27 @@ stammt aus einer anderen Familie.
 
 | Label | Worker | Passende Issues |
 |---|---|---|
-| `agent-qwen` | Sandbox-Worker (OpenCode/Qwen Code; Modell aktuell DeepSeek über LiteLLM, früher Qwen lokal) | Issues mit genauer Schnittstelle und Akzeptanztests, auch `sc_digger/main.py` (Beleg: #109/PR #135, #116) |
-| `agent-antigravity` | Antigravity / Gemini 4, Standard `gemini-4-hydrogen-medium` | mittel und schwer: mehrere Dateien, Muster, Grenzfälle, Eskalationsstufe für Qwen |
+| `agent-antigravity` | Orca-Worker auf CT 106: Worktree pro Issue, `agy` mit `gemini-4-hydrogen-medium` (Abschnitt „Wo der Worker läuft“) | alle Worker-Issues, auch `sc_digger/main.py` — der Standard |
 | `agent-claude` | entfällt — das Claude-Abo lief am 30.11.2026 aus | nicht mehr vergeben; offene Issues auf `agent-antigravity` umstellen |
+| `agent-qwen` | entfällt — die Sandbox CT 112 wurde am 30.11.2026 stillgelegt | nicht mehr vergeben; offene Issues auf `agent-antigravity` umstellen |
 
-Im Zweifel die größere Stufe. Ein Issue, das an einem Agenten scheitert, wird explizit an die nächsthöhere Stufe eskaliert (`agent-qwen` → `agent-antigravity` → `braucht-stephan`); dies ist keine Änderung am Vertrag und erlaubt, solange es nicht mehr `in-arbeit` ist.
+Im Zweifel die größere Stufe. Ein Issue, das an einem Agenten scheitert, wird explizit an die nächsthöhere Stufe eskaliert (`agent-antigravity` → `braucht-stephan`); dies ist keine Änderung am Vertrag und erlaubt, solange es nicht mehr `in-arbeit` ist.
+
+### Wo der Worker läuft
+
+Die Worker-Rolle läuft über Orca auf CT 106, nicht auf einem eigenen Worker-Container. Pro Issue
+ein Worktree, Basis immer `origin/main`:
+
+```
+orca108 worktree create --repo name:sc-digger --name <kurz> \
+  --branch feature/issue-<N>-<kurz> --base-branch origin/main --issue <N>
+```
+
+Danach `orca108 agent launch` mit `agy`; der Worktree liegt unter
+`/home/dev/orca/workspaces/sc-digger/<kurz>`. CT 106 hat keine Git-Zugangsdaten: pushen per
+`git bundle` im Worktree, Bundle nach 117 kopieren, dort `git fetch` und `git push` (Beleg:
+#775/PR #789). Orca führt nur aus — Review, Gate und Merge bleiben in GitHub Actions und beim
+Takt auf 117 (`references/merge-gate-and-review-takt.md` im Skill `sc-digger-entwicklung`).
 
 ### Modelle: Google ist der Standard
 
