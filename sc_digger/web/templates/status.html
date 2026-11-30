@@ -138,6 +138,26 @@
     flex-wrap: wrap;
     gap: 0.6rem;
   }
+  .woche-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: var(--text-main);
+    margin: 0.7rem 0 0;
+  }
+  .woche-chart {
+    width: 100%;
+    max-width: 520px;
+    height: auto;
+    margin-top: 0.8rem;
+  }
+  .woche-achse { stroke: var(--border); stroke-width: 1; }
+  .woche-bar { fill: var(--accent-primary); }
+  .woche-wert, .woche-label { font-size: 10px; text-anchor: middle; }
+  .woche-wert { fill: var(--text-main); font-family: var(--font-mono); }
+  .woche-label { fill: var(--text-muted); }
 </style>
 {% endblock %}
 
@@ -438,6 +458,30 @@
       </ul>
     </div>
   </div>
+</div>
+
+<!-- Wochenüberblick: unveränderter Text des Telegram-Digests plus Balkendiagramm -->
+<div class="card mt-2" id="wochenueberblick">
+  <div class="card-header">
+    <h2 class="card-title">📊 Woche im Überblick</h2>
+    <span class="badge badge-info">Telegram-Digest</span>
+  </div>
+  {% if wochenueberblick %}
+  <pre class="woche-text">{{ wochenueberblick }}</pre>
+  {% else %}
+  <p class="meta mt-09 mb-0">Noch keine Daten für den Wochenüberblick vorhanden.</p>
+  {% endif %}
+  {% if woche_balken %}
+  <svg class="woche-chart" viewBox="0 0 320 118" role="img"
+       aria-label="Balkendiagramm: gescannte Tracks, Inbox, abgelehnt, Likes, Dislikes">
+    <line class="woche-achse" x1="8" y1="96" x2="312" y2="96"></line>
+    {% for bar in woche_balken %}
+    <rect class="woche-bar" x="{{ bar.x }}" y="{{ bar.y }}" width="44" height="{{ bar.height }}" rx="3"></rect>
+    <text class="woche-wert" x="{{ bar.x + 22 }}" y="{{ bar.y - 5 }}">{{ bar.value }}</text>
+    <text class="woche-label" x="{{ bar.x + 22 }}" y="112">{{ bar.label }}</text>
+    {% endfor %}
+  </svg>
+  {% endif %}
 </div>
 
 <!-- Tagesablauf -->

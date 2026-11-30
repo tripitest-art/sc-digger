@@ -344,6 +344,18 @@ def _trend_section(cfg: Config, days: int = 7) -> str:
         return ""
 
 
+def weekly_digest_text(cfg: Config, stats: DigestStats) -> str:
+    """Genau der Text des Wochen-Digests, wie ihn Telegram und Konsole erhalten.
+
+    Dashboard und Versand rufen beide diese Funktion auf, damit die Anzeige nicht mit der
+    Nachricht auseinanderläuft, wenn sich ein Abschnitt ändert.
+    """
+    text = "📊 Woche im Überblick\n\n" + format_stats(stats)
+    text += _exploration_section(cfg)
+    text += _trend_section(cfg, days=stats.days)
+    return text
+
+
 def send_weekly_digest(
     cfg: Config,
     *,
@@ -364,9 +376,7 @@ def send_weekly_digest(
     (Default: True). Die Trend-Tage stammen aus cfg["digest"]["trend_radar_days"] (Default: 7).
     """
     stats = calculate_stats(cfg["state"]["track_db_path"], cfg["state"]["db_path"], days=days)
-    text = "📊 Woche im Überblick\n\n" + format_stats(stats)
-    text += _exploration_section(cfg)
-    text += _trend_section(cfg, days=days)
+    text = weekly_digest_text(cfg, stats)
     if dry_run or no_telegram:
         print(text)
         return stats
