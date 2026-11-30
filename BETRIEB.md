@@ -121,6 +121,15 @@ systemctl disable --now sc-digger-deploy.timer    # Auto-Deploy wieder aus
 Der Timer ist durch `flock /run/sc-digger-deploy.lock` gegen Überholung geschützt; ein
 laufender Deploy wird nicht von einem zweiten überholt.
 
+## Nachtlauf
+
+Der nächtliche Hygiene-Lauf läuft als Orca-Automation mit dem Agenten `antigravity` und dem Modell `gemini-4-hydrogen-medium` (seit dem 30.11.2026 statt Claude).
+
+- **Worktree und Trust-Dialog:** Die Automation arbeitet im Worktree `nacht-hygiene`. Beim ersten Lauf in einem neuen Worktree muss der Trust-Dialog einmalig bestätigt werden.
+- **Erwartete Dauer:** Die vollständige Testsuite (`python -m pytest -q`, ohne `-n`) dauert auf dem Agent-Host rund 7 Minuten (gemessen 6:46 bis 7:09 Minuten für 4877 Tests; in CI rund 3:13 Minuten). Währenddessen erscheint längere Zeit keine Zwischenausgabe — das ist normal und kein Hänger.
+- **Blocker-Kriterium:** Ein Testlauf gilt erst dann als Hänger bzw. Blocker, wenn er länger als `15 Minuten` ohne Fortschritt steht.
+- **Berichtsdatei:** Das Ergebnis jedes Nachtlaufs wird nach `~/orca/reports/sc-digger/JJJJ-MM-TT.md` geschrieben.
+
 ## Prüfliste: Dienste außerhalb des Containers
 
 Diese Teile laufen nicht im Container und werden weder von `update.sh` noch vom Auto-Deploy
