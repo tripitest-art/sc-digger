@@ -220,7 +220,25 @@ stammt aus einer anderen Familie.
 | Label | Worker | Passende Issues |
 |---|---|---|
 | `agent-qwen` | Sandbox-Worker (OpenCode/Qwen Code; Modell aktuell DeepSeek über LiteLLM, früher Qwen lokal) | Issues mit genauer Schnittstelle und Akzeptanztests, auch `sc_digger/main.py` (Beleg: #109/PR #135, #116) |
-| `agent-antigravity` | Antigravity / Gemini | mittel: mehrere Dateien, Muster, Eskalationsstufe für Qwen |
-| `agent-claude` | Claude Code Opus 5.5 + Mensch | schwer: `main.py`, Betrieb, finale Eskalationsstufe |
+| `agent-antigravity` | Antigravity / Gemini 4, Standard `gemini-4-hydrogen-medium` | mittel und schwer: mehrere Dateien, Muster, Grenzfälle, Eskalationsstufe für Qwen |
+| `agent-claude` | entfällt — das Claude-Abo lief am 30.11.2026 aus | nicht mehr vergeben; offene Issues auf `agent-antigravity` umstellen |
 
-Im Zweifel die größere Stufe. Ein Issue, das an einem Agenten scheitert, wird explizit an die nächsthöhere Stufe eskaliert (`agent-qwen` → `agent-antigravity` → `agent-claude`); dies ist keine Änderung am Vertrag und erlaubt, solange es nicht mehr `in-arbeit` ist.
+Im Zweifel die größere Stufe. Ein Issue, das an einem Agenten scheitert, wird explizit an die nächsthöhere Stufe eskaliert (`agent-qwen` → `agent-antigravity` → `braucht-stephan`); dies ist keine Änderung am Vertrag und erlaubt, solange es nicht mehr `in-arbeit` ist.
+
+### Modelle: Google ist der Standard
+
+Antigravity rechnet sein Kontingent proportional zu den Token-Kosten ab, und die Gemini-4-Gruppe
+ist um ein Vielfaches größer als die Gruppe der Fremdmodelle (Claude, GPT). Ein Gemini-Lauf
+verbraucht also einen Bruchteil dessen, was dasselbe Ergebnis mit einem Claude-Modell kostet.
+
+| Modell | Einsatz | Warum |
+|---|---|---|
+| `gemini-4-hydrogen-medium` | Standard für jeden Worker-Auftrag | günstigstes Gemini 4; reicht, sobald ein Akzeptanztest das Ergebnis absichert |
+| `gemini-4-hydrogen-high` | wenn der Auftrag ohne Test auskommen muss | mehr Denkschritte, spürbar teurer und langsamer als `medium` |
+| `gemini-4-carbon-medium` | lange, verzahnte Umbauten, bei denen niemand wartet | stärkstes Gemini 4, deutlich langsamer |
+| `gemini-4-neon-high` | wenn der Mensch davor sitzt und wartet | schneller als Carbon bei ähnlicher Qualität, teurer Tokensatz |
+| `gemini-4-argon`, `gemini-3.8-flash` | nicht mehr verwenden | Argon ist seit 1.12.2026 teurer als Neon; 3.8 Flash ist der Vorgänger |
+
+Claude- und GPT-Modelle über Antigravity (`claude-sonnet-5-5-high`) bleiben der Notnagel für
+Fälle, die Gemini nicht löst: eigenes Kontingent, aber die teuersten Tokens. Ohne Akzeptanztest
+und ohne Aussicht auf einen Test ist das die bessere Wahl als `hydrogen-high`.
