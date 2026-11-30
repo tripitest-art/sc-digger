@@ -101,6 +101,7 @@
   .upload-title { font-size: 1.05rem; color: var(--text-main); }
   .upload-hint { margin-top: 0.35rem; }
   .result-msg { margin-left: 0.5rem; }
+  .results-area { margin-top: 1.5rem; }
 </style>
 {% endblock %}
 
@@ -141,7 +142,7 @@
     </div>
   </form>
 
-  <div id="results-area" style="margin-top: 1.5rem; {% if not results %}display: none;{% endif %}">
+  <div id="results-area" class="results-area{% if not results %} d-none{% endif %}">
     <div id="results-summary" class="results-summary {% if ok %}ok{% elif summary and summary.ok > 0 %}warn{% else %}err{% endif %}">
       {% if summary %}
       {{ summary.ok }} erfolgreich, {{ summary.rejected }} in Quarantäne, {{ summary.error }} Fehler
@@ -249,7 +250,7 @@
         });
         const data = await response.json();
 
-        resultsArea.style.display = 'block';
+        resultsArea.classList.remove('d-none');
         resultsList.innerHTML = '';
 
         const summary = data.summary || { ok: 0, rejected: 0, error: 0 };
@@ -285,7 +286,7 @@
           resultsList.appendChild(li);
         }
       } catch (err) {
-        resultsArea.style.display = 'block';
+        resultsArea.classList.remove('d-none');
         resultsSummary.className = 'results-summary err';
         resultsSummary.textContent = 'Upload fehlgeschlagen: ' + err;
       } finally {
