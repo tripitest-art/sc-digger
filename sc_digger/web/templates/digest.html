@@ -94,23 +94,23 @@
 <div class="card">
   <div class="digest-toolbar">
     <div>
-      <h1 style="margin: 0;">Digest &amp; Entdeckungen</h1>
-      <p class="meta" style="margin: 0.25rem 0 0;">
+      <h1 class="m-0">Digest &amp; Entdeckungen</h1>
+      <p class="meta mt-1 mb-0">
         Alle bisher vorgeschlagenen Tracks aus dem täglichen Digest und On-Demand-Checks &middot;
         <strong>{{ total }}</strong> Treffer
       </p>
     </div>
-    <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+    <div class="flex-wrap-gap">
       <a href="/digest/durchhoeren" class="btn-page">{{ icon("headphones", 14) }} Durchhören</a>
       <a href="/digest?download_kind=gate&amp;status=open" class="btn-page">{{ icon("gate", 14) }} Offene Gates</a>
       <a href="/digest?download_kind=store" class="btn-page">{{ icon("store", 14) }} Kaufliste (nur Store)</a>
     </div>
   </div>
 
-  <details class="info-toggle" style="margin-top: 1rem; margin-bottom: 0;">
+  <details class="info-toggle mt-4 mb-0">
     <summary>ℹ️ Erklärung: Download-Arten &amp; Feedback-Wirkung</summary>
     <div class="info-toggle-content">
-      <div style="font-weight: 600; color: var(--text-main); margin-bottom: 0.5rem;">Download-Arten im Überblick:</div>
+      <div class="fw-600 text-main mb-2">Download-Arten im Überblick:</div>
       <div class="legend-grid">
         <div class="legend-item">
           <span class="badge badge-ok">NATIVE</span>
@@ -133,7 +133,7 @@
           <div><strong>Nur Stream:</strong> Kein legaler Download verfügbar (sc-digger lädt keine Stream-Rips).</div>
         </div>
       </div>
-      <div style="margin-top: 0.75rem; font-size: 0.8rem; line-height: 1.45;">
+      <div class="mt-3 fs-80">
         <strong>Feedback:</strong>
         👍 <em>Gefällt mir</em> belohnt den Artist im Reputations-Scoring und schlägt Tracks in <code>/mix</code> vor.
         👎 <em>Passt nicht</em> führt bei mehreren Dislikes zu Punkteabzug.
@@ -145,8 +145,8 @@
 
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title" style="margin: 0;">Filter &amp; Schnellwahl</h2>
-    <div class="quick-chips" style="margin-bottom: 0;">
+    <h2 class="card-title m-0">Filter &amp; Schnellwahl</h2>
+    <div class="quick-chips mb-0">
       <a href="/digest" class="quick-chip {% if not filters.status and not filters.download_kind and not filters.feedback %}active{% endif %}">Alle</a>
       <a href="/digest?status=open" class="quick-chip {% if filters.status == 'open' and not filters.download_kind %}active{% endif %}">🆕 Offen</a>
       <a href="/digest?download_kind=gate&amp;status=open" class="quick-chip {% if filters.download_kind == 'gate' %}active{% endif %}">⏳ Gates</a>
@@ -215,7 +215,7 @@
 <div id="table-region">
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title" style="margin: 0;">Vorschläge</h2>
+    <h2 class="card-title m-0">Vorschläge</h2>
     <span class="meta">Seite {{ page }} von {{ total_pages }}</span>
   </div>
   <details class="spalten-wahl">

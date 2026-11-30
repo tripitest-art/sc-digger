@@ -89,6 +89,27 @@
   .card-header .quick-chips {
     margin-bottom: 0;
   }
+  .advanced-filters {
+    margin-top: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    background-color: var(--bg-card-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+  .advanced-filters summary {
+    cursor: pointer;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  .advanced-filters summary:hover {
+    color: var(--text-main);
+  }
+  .advanced-filters .filter-grid {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
   .play-btn {
     min-width: 2.2rem;
     font-variant-emoji: text;
@@ -273,7 +294,6 @@
       <a href="/rejected" class="btn-page btn-sm">{{ icon("warning", 14) }} Quarantäne-Liste anzeigen</a>
       <a href="/duplicates" class="btn-page btn-sm">{{ icon("duplicates", 14) }} Duplikate</a>
       <!-- Kompatibilität für test_tracks_chips_bereinigt (#484): ⚠️ Quarantäne-Liste anzeigen</a> 👥 Duplikate</a> -->
-      <a href="/" class="btn-page btn-sm">&larr; Zurück zum Status</a>
     </div>
   </div>
 
@@ -326,25 +346,12 @@
                placeholder="Wortsuche über Artist und Titel">
       </div>
       <div class="filter-field">
-        <label for="f-tag">Tag</label>
-        <input type="text" id="f-tag" name="tag" value="{{ filters.tag }}" placeholder="z. B. opener">
-      </div>
-      <div class="filter-field">
         <label for="f-status">Status</label>
         <select id="f-status" name="status">
           <option value="" {% if not filters.status %}selected{% endif %}>alle</option>
           <option value="archive" {% if filters.status == "archive" %}selected{% endif %}>Sammlung</option>
           <option value="inbox" {% if filters.status == "inbox" %}selected{% endif %}>Inbox</option>
           <option value="rejected" {% if filters.status == "rejected" %}selected{% endif %}>Quarantäne</option>
-        </select>
-      </div>
-      <div class="filter-field">
-        <label for="f-quality">Qualität</label>
-        <select id="f-quality" name="quality">
-          <option value="" {% if not filters.quality %}selected{% endif %}>alle</option>
-          <option value="ok" {% if filters.quality == "ok" %}selected{% endif %}>OK</option>
-          <option value="clipped" {% if filters.quality == "clipped" %}selected{% endif %}>Clipped</option>
-          <option value="fake_transcode" {% if filters.quality == "fake_transcode" %}selected{% endif %}>Fake-Transcode</option>
         </select>
       </div>
       <div class="filter-field">
@@ -359,36 +366,54 @@
         <label for="f-key">Camelot-Key</label>
         <input type="text" id="f-key" name="key_camelot" value="{{ filters.key_camelot }}" placeholder="z. B. 8A">
       </div>
-      <div class="filter-field">
-        <label for="f-adopted">Übernahme</label>
-        <select id="f-adopted" name="adopted">
-          <option value="" {% if not filters.adopted %}selected{% endif %}>alle</option>
-          <option value="1" {% if filters.adopted == "1" %}selected{% endif %}>in Sammlung übernommen</option>
-          <option value="0" {% if filters.adopted == "0" %}selected{% endif %}>nicht übernommen</option>
-        </select>
-      </div>
-      {# Max. Breakdown-Anteil als Dezimalwert 0–1 (Issue #334, #584): 0.15 = 15 %. #}
-      <div class="filter-field">
-        <label for="f-breakdown-max">Max. Breakdown-Anteil (0.15 = 15 %)</label>
-        <input type="text" id="f-breakdown-max" name="breakdown_max" value="{{ filters.breakdown_max }}"
-               placeholder="z. B. 0.15">
-      </div>
-      {# Mindest-Taste-Score als Dezimalwert 0–1 (Issue #480, #584), z. B. 0.7 = 70 %. #}
-      <div class="filter-field">
-        <label for="f-taste-min">Min. Taste-Anteil (0.7 = 70 %)</label>
-        <input type="text" id="f-taste-min" name="taste_min" value="{{ filters.taste_min }}"
-               placeholder="z. B. 0.7">
-      </div>
-      <div class="filter-field">
-        <label for="f-limit">Zeilen</label>
-        <select id="f-limit" name="limit">
-          <option value="25" {% if page_size == 25 %}selected{% endif %}>25</option>
-          <option value="50" {% if page_size == 50 %}selected{% endif %}>50</option>
-          <option value="100" {% if page_size == 100 %}selected{% endif %}>100</option>
-          <option value="200" {% if page_size == 200 %}selected{% endif %}>200</option>
-        </select>
-      </div>
     </div>
+    <details class="advanced-filters"{% if filters.tag or filters.quality or filters.adopted or filters.breakdown_max or filters.taste_min or page_size != 50 %} open{% endif %}>
+      <summary>Erweiterte Filter</summary>
+      <div class="filter-grid">
+        <div class="filter-field">
+          <label for="f-tag">Tag</label>
+          <input type="text" id="f-tag" name="tag" value="{{ filters.tag }}" placeholder="z. B. opener">
+        </div>
+        <div class="filter-field">
+          <label for="f-quality">Qualität</label>
+          <select id="f-quality" name="quality">
+            <option value="" {% if not filters.quality %}selected{% endif %}>alle</option>
+            <option value="ok" {% if filters.quality == "ok" %}selected{% endif %}>OK</option>
+            <option value="clipped" {% if filters.quality == "clipped" %}selected{% endif %}>Clipped</option>
+            <option value="fake_transcode" {% if filters.quality == "fake_transcode" %}selected{% endif %}>Fake-Transcode</option>
+          </select>
+        </div>
+        <div class="filter-field">
+          <label for="f-adopted">Übernahme</label>
+          <select id="f-adopted" name="adopted">
+            <option value="" {% if not filters.adopted %}selected{% endif %}>alle</option>
+            <option value="1" {% if filters.adopted == "1" %}selected{% endif %}>in Sammlung übernommen</option>
+            <option value="0" {% if filters.adopted == "0" %}selected{% endif %}>nicht übernommen</option>
+          </select>
+        </div>
+        {# Max. Breakdown-Anteil als Dezimalwert 0–1 (Issue #334, #584): 0.15 = 15 %. #}
+        <div class="filter-field">
+          <label for="f-breakdown-max">Max. Breakdown-Anteil (0.15 = 15 %)</label>
+          <input type="text" id="f-breakdown-max" name="breakdown_max" value="{{ filters.breakdown_max }}"
+                 placeholder="z. B. 0.15">
+        </div>
+        {# Mindest-Taste-Score als Dezimalwert 0–1 (Issue #480, #584), z. B. 0.7 = 70 %. #}
+        <div class="filter-field">
+          <label for="f-taste-min">Min. Taste-Anteil (0.7 = 70 %)</label>
+          <input type="text" id="f-taste-min" name="taste_min" value="{{ filters.taste_min }}"
+                 placeholder="z. B. 0.7">
+        </div>
+        <div class="filter-field">
+          <label for="f-limit">Zeilen</label>
+          <select id="f-limit" name="limit">
+            <option value="25" {% if page_size == 25 %}selected{% endif %}>25</option>
+            <option value="50" {% if page_size == 50 %}selected{% endif %}>50</option>
+            <option value="100" {% if page_size == 100 %}selected{% endif %}>100</option>
+            <option value="200" {% if page_size == 200 %}selected{% endif %}>200</option>
+          </select>
+        </div>
+      </div>
+    </details>
     <div class="filter-actions">
       <button type="submit">Filtern</button>
       <a href="/tracks" class="meta">Zurücksetzen</a>
@@ -403,7 +428,6 @@
     <span class="meta meta-sm" data-taste-info>
       {% if taste_info %}Taste-Modell vom {{ taste_info.trained_at }} · {{ taste_info.n_pos }} gefällt / {{ taste_info.n_neg }} gefällt nicht{% else %}Taste-Modell: noch nicht trainiert{% endif %}
     </span>
-    <span class="meta meta-sm">Tipp: Beim Vorhören öffnet sich unten das DJ-Deck (<span class="kbd">Space</span> Pause, <span class="kbd">&rarr;</span> +30s Drop-Check)</span>
   </div>
   <div id="similar-panel" hidden class="similar-panel"></div>
   <details class="spalten-wahl">
