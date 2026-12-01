@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from .. import stream_preview
+from ..common import mount_router
 
 router = APIRouter()
 
@@ -26,6 +27,4 @@ async def api_preview_sc(request: Request, sc_id: int):
 
 def register(app) -> None:
     """Hängt die Route der Hörprobe an die App."""
-    app.router.routes.extend(router.routes)
-    if hasattr(app.router, "_mark_routes_changed"):
-        app.router._mark_routes_changed()
+    mount_router(app, router)

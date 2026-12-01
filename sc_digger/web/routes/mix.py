@@ -20,6 +20,7 @@ from ..common import (
     _payload_float,
     _query_float,
     _xml_filename,
+    mount_router,
 )
 from ..database import (
     DEFAULT_LIMIT,
@@ -371,6 +372,4 @@ async def api_mix_export_xml(request: Request) -> Response:
 
 def register(app) -> None:
     """Hängt die Routen dieses Bereichs an die App (Reihenfolge wie bisher)."""
-    app.router.routes.extend(router.routes)
-    if hasattr(app.router, "_mark_routes_changed"):
-        app.router._mark_routes_changed()
+    mount_router(app, router)

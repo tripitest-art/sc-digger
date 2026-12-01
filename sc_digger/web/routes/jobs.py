@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from ...db import JobType, TrackDB
 from ...embeddings import apply_embedding_result
-from ..common import _audio_response, _require_json_content_type
+from ..common import _audio_response, _require_json_content_type, mount_router
 from ..database import claim_job_for_worker, finish_job, heartbeat_job
 from ..workstation import read_state, start_run
 
@@ -125,6 +125,4 @@ def api_jobs_audio(request: Request, job_id: int):
 
 def register(app) -> None:
     """Hängt die Routen dieses Bereichs an die App (Reihenfolge wie bisher)."""
-    app.router.routes.extend(router.routes)
-    if hasattr(app.router, "_mark_routes_changed"):
-        app.router._mark_routes_changed()
+    mount_router(app, router)

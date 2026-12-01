@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import closing
-from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
@@ -12,7 +11,14 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from ...curator import candidates_file, curator_overview, read_candidates
 from .. import stream_preview
-from ..common import _ReadOnlyTrackDB, _env, _extract_table_region, _query_int
+from ..common import (
+    _ReadOnlyTrackDB,
+    _env,
+    _extract_table_region,
+    _query_int,
+    mount_router,
+    tasks_path,
+)
 from ..database import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
@@ -32,10 +38,6 @@ def _query_digest(*args, **kwargs):
     from .. import app as web_app
 
     return web_app.query_digest(*args, **kwargs)
-
-
-def _tasks_path(cfg) -> Path:
-    return Path(cfg["state"]["db_path"]).parent / "web-tasks.json"
 
 
 @router.get("/api/digest")
@@ -341,13 +343,11 @@ def kuratoren_page(request: Request):
         min_tracks=min_tracks,
         limit=limit,
         mining=read_candidates(candidates_file(cfg)),
-        mining_state=read_task_state(_tasks_path(cfg), "curator-mining"),
+        mining_state=read_task_state(tasks_path(cfg), "curator-mining"),
         mining_label=action_labels().get("curator-mining", "Kuratoren-Mining starten"),
     ))
 
 
 def register(app) -> None:
     """Hängt die Routen dieses Bereichs an die App (Reihenfolge wie bisher)."""
-    app.router.routes.extend(router.routes)
-    if hasattr(app.router, "_mark_routes_changed"):
-        app.router._mark_routes_changed()
+    mount_router(app, router)

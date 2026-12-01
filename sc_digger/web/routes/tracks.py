@@ -26,6 +26,7 @@ from ..common import (
     _render,
     _require_json_content_type,
     _same_origin,
+    mount_router,
 )
 from ..duplicates_cache import DuplicateResult, cache_path_for, cached_duplicate_groups
 from ..database import (
@@ -418,6 +419,4 @@ async def api_inbox_duplicates_move(request: Request):
 
 def register(app) -> None:
     """Hängt die Routen dieses Bereichs an die App (Reihenfolge wie bisher)."""
-    app.router.routes.extend(router.routes)
-    if hasattr(app.router, "_mark_routes_changed"):
-        app.router._mark_routes_changed()
+    mount_router(app, router)
