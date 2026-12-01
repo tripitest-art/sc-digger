@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from sc_digger.models import Config
-from sc_digger.web import app as webapp
+from sc_digger.web import intake as intake_module
 from sc_digger.web.app import create_app
 from sc_digger.web.intake import UploadResult
 
@@ -23,7 +23,7 @@ def client_for(tmp_path: Path, monkeypatch=None) -> TestClient:
         "track_db_path": str(tmp_path / "tracks.sqlite"),
     }
     if monkeypatch is not None:
-        monkeypatch.setattr(webapp, "process_uploaded_audio", _fake_process())
+        monkeypatch.setattr(intake_module, "process_uploaded_audio", _fake_process())
     return TestClient(create_app(cfg, password=PASSWORD))
 
 
@@ -49,7 +49,7 @@ def _fake_process():
 
 def test_digest_hat_keinen_sammel_upload(tmp_path, monkeypatch):
     """#429 bleibt wahr: kein Sammel-Upload im Digest. Zeilen-Upload aus #664 ist erlaubt."""
-    monkeypatch.setattr(webapp, "process_uploaded_audio", _fake_process())
+    monkeypatch.setattr(intake_module, "process_uploaded_audio", _fake_process())
     html = client_for(tmp_path, monkeypatch).get("/digest", auth=AUTH).text
     assert "upload-zone" not in html
     assert not re.search(r'<input[^>]*type="file"[^>]*multiple', html), "Sammel-Upload gehört auf /intake"
@@ -58,7 +58,7 @@ def test_digest_hat_keinen_sammel_upload(tmp_path, monkeypatch):
 
 def test_jeder_upload_im_digest_ist_an_eine_sc_id_gebunden(tmp_path, monkeypatch):
     """#664: Der Zeilen-Upload kennt immer seinen Vorschlag — kein anonymer Upload im Digest."""
-    monkeypatch.setattr(webapp, "process_uploaded_audio", _fake_process())
+    monkeypatch.setattr(intake_module, "process_uploaded_audio", _fake_process())
     html = client_for(tmp_path, monkeypatch).get("/digest", auth=AUTH).text
     formulare_mit_datei = [f for f in re.findall(r"<form\b.*?</form>", html, re.S) if 'type="file"' in f]
     for feld in formulare_mit_datei:
@@ -136,7 +136,7 @@ def test_herkunft_wird_weiterhin_geprueft(tmp_path, monkeypatch):
 
 def test_mehrere_dateien_werden_der_reihe_nach_verarbeitet(tmp_path, monkeypatch):
     fake = _fake_process()
-    monkeypatch.setattr(webapp, "process_uploaded_audio", fake)
+    monkeypatch.setattr(intake_module, "process_uploaded_audio", fake)
     client = client_for(tmp_path)
     _post(client, [("a.mp3", b"1"), ("b.mp3", b"2"), ("c.mp3", b"3")])
     assert fake.aufrufe == ["a.mp3", "b.mp3", "c.mp3"]

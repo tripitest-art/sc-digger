@@ -1,7 +1,7 @@
 from pathlib import Path
 import sqlite3
 from sc_digger.models import Config, Track
-from sc_digger.web.app import _scan_url
+from sc_digger.web.scan import scan_url as _scan_url
 from sc_digger.web.database import query_digest
 
 def test_query_digest_enriches_engagement_snapshots(tmp_path: Path):
@@ -39,7 +39,7 @@ def test_scan_url_includes_engagement_stats(monkeypatch, tmp_path: Path):
                 purchase_url=None, purchase_title=None,
             )
             return "Test Station", [t]
-    monkeypatch.setattr("sc_digger.web.app.SoundCloudClient", FakeSC)
+    monkeypatch.setattr("sc_digger.web.scan.SoundCloudClient", FakeSC)
     cfg = Config({"state": {"track_db_path": str(tmp_path / "t.sqlite"), "db_path": str(tmp_path / "s.sqlite")}})
     res = _scan_url(cfg, "https://soundcloud.com/test/track")
     assert res["total"] == 1

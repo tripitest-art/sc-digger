@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sc_digger.db import TrackDB
 from sc_digger.models import Config
 from sc_digger.web import app as web_app
+from sc_digger.web import intake as intake_module
 from sc_digger.web.intake import UploadResult
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,7 +29,7 @@ def _setup(tmp_path, monkeypatch, **felder):
     eintrag.update(felder)
     monkeypatch.setattr(web_app, "query_digest",
                         lambda *a, **k: types.SimpleNamespace(items=[eintrag], total=1))
-    monkeypatch.setattr(web_app, "process_uploaded_audio",
+    monkeypatch.setattr(intake_module, "process_uploaded_audio",
                         lambda *_a, **_k: UploadResult(ok=True, filename="track.wav",
                                                        status="inbox", message="abgelegt"))
     cfg = Config.load(ROOT / "config.yaml")

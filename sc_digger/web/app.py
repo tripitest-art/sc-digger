@@ -46,11 +46,9 @@ from .. import rekordbox
 from ..db import TrackDB, log_activity
 from ..health import Health
 from ..models import Config
-from ..pipeline import classify_download, dedupe, estimate_bpm
 from ..redact import redact
 from ..schedule import JOBS
 from ..schema import FIELDS, SECTION_DESCRIPTIONS, SECTION_TITLES, Problem, deep_merge, get_field
-from ..soundcloud import SoundCloudClient, SoundCloudError
 from ..stats import weekly_digest_text
 from .common import (
     LOGIN_LOCKOUT_SECONDS,
@@ -61,8 +59,6 @@ from .common import (
     _AUDIO_BLOCK_SIZE,
     _FALSES,
     _ReadOnlyTrackDB,
-    _SCAN_NOT_TRACK_OR_PLAYLIST,
-    _ScanLinkError,
     _TEMPLATES,
     _TRUES,
     _audio_response,
@@ -97,13 +93,11 @@ from .database import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
     _connect_readonly,
-    _sc_id_from_path,
     _table_exists,
     get_collection_overview,
     query_digest,
     query_watched_tracks,
 )
-from .intake import MAX_UPLOAD_BYTES, process_uploaded_audio
 from .ops import collect_ops
 from .routes import register as register_routes
 from .routes.mix import render_set_xml
@@ -147,75 +141,6 @@ def _state_db_path(cfg: Config) -> str | None:
         return None
 
 log = logging.getLogger(__name__)
-
-
-def _known_sc_statuses(cfg: Config) -> dict[int, str]:
-    """SoundCloud-ID -> Status, rein lesend aus Track- und State-DB.
-
-    Sammlung/Inbox/abgelehnt kommen aus dem Status der Track-DB (``[<sc_id>]`` im Dateinamen),
-    „gesehen“ aus der seen-Tabelle der State-DB. Fehlt eine Datei oder Tabelle, wird sie
-    übersprungen; der Rest bleibt nutzbar.
-    """
-    statuses: dict[int, str] = {}
-    labels = {"archive": "in Sammlung", "inbox": "in Inbox", "rejected": "abgelehnt"}
-    try:
-        with closing(_connect_readonly(cfg["state"]["track_db_path"])) as db:
-            for path, status in db.execute("SELECT path, status FROM tracks"):
-                sc_id = _sc_id_from_path(path)
-                if sc_id is not None and status in labels:
-                    statuses[sc_id] = labels[status]
-    except sqlite3.Error:
-        pass
-    try:
-        with closing(_connect_readonly(cfg["state"]["db_path"])) as db:
-            for (sc_id,) in db.execute("SELECT id FROM seen"):
-                statuses.setdefault(int(sc_id), "gesehen")
-    except sqlite3.Error:
-        pass
-    return statuses
-
-
-def _scan_url(cfg: Config, url: str) -> dict:
-    """On-Demand-Check eines SoundCloud-Links für den Browser.
-
-    Playlist-Link -> enthaltene Tracks, Track-Link -> Track-Station (wie ``main.run_link``).
-    Rein lesend: kein Download, kein Telegram, kein Eintrag in der seen-DB.
-    """
-    sc = SoundCloudClient()
-    kind = sc.resolve_kind(url)
-    if kind == "playlist":
-        label, tracks = sc.playlist_tracks(url, limit=200)
-        source = f"Playlist: {label}"
-    elif kind == "track":
-        label, tracks = sc.track_station(url, limit=50)
-        source = f"Station zu: {label}"
-    else:
-        raise _ScanLinkError(_SCAN_NOT_TRACK_OR_PLAYLIST)
-
-    statuses = _known_sc_statuses(cfg)
-    items = []
-    for track in dedupe(tracks):
-        track.bpm = estimate_bpm(track)
-        classify_download(track)
-        items.append({
-            "id": track.id,
-            "artist": track.artist,
-            "title": track.title,
-            "url": track.url,
-            "bpm": track.bpm,
-            "duration_ms": track.duration_ms,
-            "download_kind": track.download_kind.value,
-            "download_link": track.download_link,
-            "status": statuses.get(track.id, "neu"),
-            # Engagement-Kennzahlen für die Meta-Zeile im Mix-Dashboard (Issue #257),
-            # gleiche Werte wie in der Telegram-Darstellung.
-            "plays": track.plays,
-            "likes": track.likes,
-            "reposts": track.reposts,
-            "comments": track.comments,
-            "like_ratio": track.like_ratio,
-        })
-    return {"source": source, "kind": kind, "total": len(items), "tracks": items}
 
 
 def sync_rekordbox_xml(cfg: Config) -> tuple[int, dict]:

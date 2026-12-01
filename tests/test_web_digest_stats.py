@@ -7,7 +7,7 @@ Ergänzen die Akzeptanztests um die Kanten, die sie nicht abdecken:
 * ``/digest`` rendert die kompakte Meta-Zeile unter dem Titel und lässt sie weg, wenn
   keine Kennzahlen vorliegen.
 
-Kein Netz: ``SoundCloudClient`` wird im Modul ``sc_digger.web.app`` durch einen Fake ersetzt.
+Kein Netz: ``SoundCloudClient`` wird im Modul ``sc_digger.web.scan`` durch einen Fake ersetzt.
 """
 from __future__ import annotations
 
@@ -16,9 +16,10 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-import sc_digger.web.app as app_module
+import sc_digger.web.scan as scan_module
 from sc_digger.models import Config, Track
-from sc_digger.web.app import _scan_url, create_app
+from sc_digger.web.app import create_app
+from sc_digger.web.scan import scan_url as _scan_url
 from sc_digger.web.database import query_digest
 
 
@@ -96,7 +97,7 @@ def test_scan_url_returns_all_engagement_fields(tmp_path: Path, monkeypatch):
             )
             return "Station", [track]
 
-    monkeypatch.setattr(app_module, "SoundCloudClient", FakeSC)
+    monkeypatch.setattr(scan_module, "SoundCloudClient", FakeSC)
     result = _scan_url(_cfg(tmp_path), "https://soundcloud.com/x/t")
 
     entry = result["tracks"][0]
