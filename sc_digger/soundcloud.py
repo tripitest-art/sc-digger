@@ -102,6 +102,18 @@ def check_auth_token(
         return TokenStatus.UNKNOWN
 
 
+def _parse_created_at(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 class SoundCloudClient:
     def __init__(self, request_delay: float = 0.6):
         self.s = requests.Session()
@@ -307,8 +319,8 @@ class SoundCloudClient:
             t = self._to_track(raw)
             if not t:
                 continue
-            created = datetime.fromisoformat(t.created_at.replace("Z", "+00:00"))
-            if created < since:
+            created = _parse_created_at(t.created_at)
+            if created is None or created < since:
                 continue
             out.append(t)
         log.info("Tag %r: %d Tracks", tag, len(out))
@@ -326,8 +338,8 @@ class SoundCloudClient:
             t = self._to_track(raw)
             if not t:
                 continue
-            created = datetime.fromisoformat(t.created_at.replace("Z", "+00:00"))
-            if created < since:
+            created = _parse_created_at(t.created_at)
+            if created is None or created < since:
                 continue
             out.append(t)
         return out

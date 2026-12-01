@@ -167,6 +167,7 @@ def download_cloud(t: Track, inbox: Path, *, max_mb: int = 500,
     inbox.mkdir(parents=True, exist_ok=True)
     temp_dir = Path(tempfile.mkdtemp(prefix="_dl_", dir=inbox))
 
+    own_session = session is None
     sess = session or requests.Session()
     max_bytes = max_mb * 1024 * 1024
 
@@ -307,4 +308,6 @@ def download_cloud(t: Track, inbox: Path, *, max_mb: int = 500,
         log.warning("Unerwarteter Fehler beim Cloud-Download für %s: %s", t.url, e)
         return None
     finally:
+        if own_session:
+            sess.close()
         shutil.rmtree(temp_dir, ignore_errors=True)

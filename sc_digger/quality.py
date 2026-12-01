@@ -236,7 +236,7 @@ def _decode_window(path: Path, seconds: int, offset: int | None) -> np.ndarray:
 
 def _window_cutoff_hz(audio: np.ndarray) -> float:
     """Obere Frequenzgrenze eines dekodierten Ausschnitts; 0.0 bei Stille/nicht messbar."""
-    if not float(np.max(np.abs(audio))) >= _SILENCE_PEAK:   # fängt auch NaN ab
+    if audio.size == 0 or not float(np.max(np.abs(audio))) >= _SILENCE_PEAK:   # fängt auch NaN ab
         return 0.0
 
     n_fft = 4096

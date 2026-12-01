@@ -781,8 +781,8 @@ class TrackDB:
         cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
         rows = self.db.execute(
             "SELECT tag, uses, successes, last_success_at FROM exploration_tag_stats "
-            "WHERE successes >= ? AND last_success_at >= ? ORDER BY successes DESC, tag",
-            (min_successes, cutoff),
+            "WHERE profile_id = ? AND successes >= ? AND last_success_at >= ? ORDER BY successes DESC, tag",
+            (self.profile_id, min_successes, cutoff),
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -1099,7 +1099,12 @@ class TrackDB:
             params.append(val)
 
         where = f"WHERE {' AND '.join(conds)}"
-        limit_clause = f"LIMIT {int(limit)} OFFSET {int(offset)}" if limit is not None else ""
+        if limit is not None:
+            limit_clause = f"LIMIT {int(limit)} OFFSET {int(offset)}"
+        elif offset:
+            limit_clause = f"LIMIT -1 OFFSET {int(offset)}"
+        else:
+            limit_clause = ""
         query = f"SELECT * FROM tracks {where} ORDER BY id ASC {limit_clause}"
         rows = self.db.execute(query, params).fetchall()
         return [TrackRecord.from_row(r) for r in rows]

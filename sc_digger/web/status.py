@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -173,7 +174,7 @@ def _row_to_run(row: tuple) -> RunInfo:
 def _read_runs(state_db_path: str | Path) -> list[RunInfo]:
     runs: list[RunInfo] = []
     try:
-        with _connect_readonly(state_db_path) as db:
+        with closing(_connect_readonly(state_db_path)) as db:
             if not _table_exists(db, "runs"):
                 return []
             rows = db.execute(
@@ -187,7 +188,7 @@ def _read_runs(state_db_path: str | Path) -> list[RunInfo]:
 
 def _read_last_discover(state_db_path: str | Path) -> RunInfo | None:
     try:
-        with _connect_readonly(state_db_path) as db:
+        with closing(_connect_readonly(state_db_path)) as db:
             if not _table_exists(db, "runs"):
                 return None
             row = db.execute(
@@ -201,7 +202,7 @@ def _read_last_discover(state_db_path: str | Path) -> RunInfo | None:
 
 def _read_alert_active(state_db_path: str | Path) -> bool:
     try:
-        with _connect_readonly(state_db_path) as db:
+        with closing(_connect_readonly(state_db_path)) as db:
             if not _table_exists(db, "health_state"):
                 return False
             row = db.execute(
@@ -220,7 +221,7 @@ def _read_active_alerts(state_db_path: str | Path) -> list[AlertInfo]:
     Fehlt die DB oder eine Tabelle oder ist sie defekt: [] ohne Ausnahme, keine neue Datei.
     """
     try:
-        with _connect_readonly(state_db_path) as db:
+        with closing(_connect_readonly(state_db_path)) as db:
             if not _table_exists(db, "health_state"):
                 return []
             modes = [
@@ -261,7 +262,7 @@ def _read_active_alerts(state_db_path: str | Path) -> list[AlertInfo]:
 
 def _read_inbox_total(track_db_path: str | Path) -> int:
     try:
-        with _connect_readonly(track_db_path) as db:
+        with closing(_connect_readonly(track_db_path)) as db:
             if not _table_exists(db, "tracks"):
                 return 0
             row = db.execute(
@@ -297,7 +298,7 @@ def _read_job_summary(track_db_path: str | Path, now: datetime) -> JobQueueSumma
     Zusammenfassung zurück (keine Exception, keine neue Datei).
     """
     try:
-        with _connect_readonly(track_db_path) as db:
+        with closing(_connect_readonly(track_db_path)) as db:
             if not _table_exists(db, "jobs"):
                 return JobQueueSummary()
             counts = {

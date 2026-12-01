@@ -867,6 +867,13 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
             return PlainTextResponse("Kein Audit-Bericht vorhanden", status_code=404)
         return RedirectResponse(url="/audit-report.html", status_code=307)
 
+    @app.get("/audit-report.html", response_class=HTMLResponse)
+    def audit_report_html(request: Request):
+        report_path = _audit_report_path()
+        if not report_path.is_file():
+            return PlainTextResponse("Kein Audit-Bericht vorhanden", status_code=404)
+        return HTMLResponse(report_path.read_text(encoding="utf-8", errors="replace"))
+
     @app.get("/glossar", response_class=HTMLResponse)
     def glossar_page(request: Request):
         # Rendert direkt aus glossary.py: keine zweite Pflege neben docs/glossar.md.

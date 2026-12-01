@@ -1,3 +1,4 @@
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -57,39 +58,41 @@ def calculate_stats(
     
     try:
         # State DB (runs) auswerten
-        with sqlite3.connect(state_db_path) as db:
-            # Prüfe, ob die Tabelle existiert
-            cursor = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'")
-            if not cursor.fetchone():
-                return stats
+        if Path(state_db_path).is_file():
+            state_uri = f"file:{Path(state_db_path).resolve().as_posix()}?mode=ro"
+            with closing(sqlite3.connect(state_uri, uri=True)) as db:
+        # Prüfe, ob die Tabelle existiert
+                cursor = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='runs'")
+                if not cursor.fetchone():
+                    return stats
+                    
+                # Berechne Runs-Statistiken (aktuelle Periode)
+                rows = db.execute("""
+                    SELECT mode, ok, found 
+                    FROM runs 
+                    WHERE finished_at > ? 
+                    AND mode = 'discover'
+                """, (cutoff_date,))
                 
-            # Berechne Runs-Statistiken (aktuelle Periode)
-            rows = db.execute("""
-                SELECT mode, ok, found 
-                FROM runs 
-                WHERE finished_at > ? 
-                AND mode = 'discover'
-            """, (cutoff_date,))
-            
-            for row in rows:
-                stats.runs_total += 1
-                if row[1]:  # ok
-                    stats.runs_ok += 1
-                stats.tracks_scanned += row[2] if row[2] is not None else 0
+                for row in rows:
+                    stats.runs_total += 1
+                    if row[1]:  # ok
+                        stats.runs_ok += 1
+                    stats.tracks_scanned += row[2] if row[2] is not None else 0
 
-            # Runs-Statistiken der Vorperiode (days+1 … 2*days zurück)
-            rows = db.execute("""
-                SELECT ok, found 
-                FROM runs 
-                WHERE finished_at > ? 
-                AND finished_at <= ? 
-                AND mode = 'discover'
-            """, (prev_cutoff_date, cutoff_date))
-            
-            for row in rows:
-                if row[0]:  # ok
-                    stats.prev_runs_ok += 1
-                stats.prev_tracks_scanned += row[1] if row[1] is not None else 0
+                # Runs-Statistiken der Vorperiode (days+1 … 2*days zurück)
+                rows = db.execute("""
+                    SELECT ok, found 
+                    FROM runs 
+                    WHERE finished_at > ? 
+                    AND finished_at <= ? 
+                    AND mode = 'discover'
+                """, (prev_cutoff_date, cutoff_date))
+                
+                for row in rows:
+                    if row[0]:  # ok
+                        stats.prev_runs_ok += 1
+                    stats.prev_tracks_scanned += row[1] if row[1] is not None else 0
                 
     except sqlite3.Error:
         # Bei Fehlern wird einfach die leere Statistik zurückgegeben
@@ -97,7 +100,10 @@ def calculate_stats(
     
     try:
         # Track DB auswerten
-        with sqlite3.connect(track_db_path) as db:
+        if not Path(track_db_path).is_file():
+            return stats
+        track_uri = f"file:{Path(track_db_path).resolve().as_posix()}?mode=ro"
+        with closing(sqlite3.connect(track_uri, uri=True)) as db:
             # Prüfe, ob die Tabellen existieren
             cursor = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='tracks'")
             if not cursor.fetchone():

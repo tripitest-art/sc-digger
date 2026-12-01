@@ -372,8 +372,11 @@ def score_tracks(tracks: list[Track], cfg: Config, apply_filter: bool = True) ->
 
     for t in pool:
         try:
-            age_days = (now - datetime.fromisoformat(t.created_at.replace("Z", "+00:00"))).days
-        except (ValueError, TypeError):
+            created = datetime.fromisoformat(t.created_at.replace("Z", "+00:00"))
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            age_days = (now - created).days
+        except (ValueError, TypeError, AttributeError):
             age_days = max_age
         recency = max(0.0, 1.0 - age_days / max_age)
         # log-Dämpfung: sehr viele Plays sollen nicht automatisch gewinnen

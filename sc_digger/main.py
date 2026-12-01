@@ -963,7 +963,11 @@ def retry_downloads(sc: SoundCloudClient, cfg: Config) -> list[str]:
                     continue
 
                 status = q.status(item.sc_id)
-                if status is None:
+                rejected = (
+                    isinstance(t.quality_report, dict)
+                    and t.quality_report.get("status") in ("fake_transcode", "clipped", "corrupt")
+                )
+                if status is None and not rejected:
                     recovered.append(f"{t.artist} – {t.title}")
                 elif status == "failed":
                     failed_final.append(f"{t.artist} – {t.title}")
@@ -1255,7 +1259,7 @@ def run_intake_cli(cfg: Config, *, dry_run: bool, no_telegram: bool) -> int:
         if dry_run or no_telegram:
             print(text)
         else:
-            send_telegram(cfg, text)
+            send_telegram(cfg, [text])
     if not dry_run:
         write_rekordbox_xml_logged(cfg, no_telegram=no_telegram)
     return len(lines)

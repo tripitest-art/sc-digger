@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import logging
 import math
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -19,6 +21,7 @@ from ...tags import normalize_tag
 from ..audio import resolve_playable_path
 from ..common import (
     _audio_response,
+    _connect_readonly,
     _playable_roots,
     _query_bool,
     _query_float,
@@ -26,6 +29,7 @@ from ..common import (
     _render,
     _require_json_content_type,
     _same_origin,
+    _table_exists,
 )
 from ..duplicates_cache import DuplicateResult, cache_path_for, cached_duplicate_groups
 from ..database import (
@@ -200,11 +204,18 @@ def api_track_similar(request: Request, track_id: int):
 @router.get("/api/audio/{track_id}")
 def api_audio(request: Request, track_id: int):
     cfg = request.app.state.cfg
-    with TrackDB(cfg["state"]["track_db_path"]) as db:
-        track = db.get_track_by_id(track_id)
-    if track is None:
+    track_path: str | None = None
+    try:
+        with closing(_connect_readonly(cfg["state"]["track_db_path"])) as db:
+            if _table_exists(db, "tracks"):
+                row = db.execute("SELECT path FROM tracks WHERE id = ?", (track_id,)).fetchone()
+                if row is not None:
+                    track_path = row["path"]
+    except sqlite3.Error:
+        track_path = None
+    if not track_path:
         return PlainTextResponse("Track nicht gefunden", status_code=404)
-    return _audio_response(request, track.path, cfg)
+    return _audio_response(request, track_path, cfg)
 
 
 # Freie Tags im Track-Explorer setzen (Issue #675)

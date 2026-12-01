@@ -249,6 +249,10 @@ def analyze_folder(folder: Path, *, recursive: bool = True) -> list[Entry]:
             path=p, artist=artist, title=title,
             bpm=r.get("bpm"), camelot=r.get("key_camelot"), key_name=r.get("key_name"),
             duration_s=duration,
+            bpm_confidence=float(r.get("bpm_confidence") or 0.0),
+            bpm_octave=int(r.get("bpm_octave") or 1),
+            key_confidence=float(r.get("key_confidence") or 0.0),
+            key_margin=float(r.get("key_margin") or 0.0),
         ))
         log.info("[%d/%d] %s -> %s BPM (%s) %s", i, len(files), p.name,
                  entries[-1].bpm, entries[-1].camelot, entries[-1].key_name)
