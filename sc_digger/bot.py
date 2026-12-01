@@ -421,7 +421,7 @@ def mix_reply(cfg: Config, text: str) -> str:
     return html.escape(result, quote=False)
 
 
-def preview_stream_reply(cfg: Config, sc_id: int) -> str | None:
+def preview_stream_reply(cfg: Config, sc_id: int, chat_id: str | None = None) -> str | None:
     """Stream-Preview für einen SoundCloud-Track senden. Wirft nie.
 
     Aktiv nur, wenn cfg preview.stream_enabled. Bei Erfolg wird send_telegram_voice
@@ -449,7 +449,7 @@ def preview_stream_reply(cfg: Config, sc_id: int) -> str | None:
                 stream_url, out_ogg, start_s=0.0, duration_s=20.0, bitrate_kbps=64
             ):
                 return "Stream-Preview konnte nicht erstellt werden (ffmpeg-Fehler)."
-            send_telegram_voice(cfg, out_ogg, caption=f"SoundCloud {sc_id}")
+            send_telegram_voice(cfg, out_ogg, caption=f"SoundCloud {sc_id}", chat_id=chat_id)
             return None
         except TelegramError as e:
             return f"Stream-Preview konnte nicht gesendet werden: {e}."
@@ -499,6 +499,11 @@ def preview_reply(cfg: Config, text: str, chat_id: str | None = None) -> str | N
             digits = arg[3:]
             if not digits.isdigit():
                 return PREVIEW_USAGE
+            sig = inspect.signature(preview_stream_reply)
+            if "chat_id" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                return preview_stream_reply(cfg, int(digits), chat_id=chat_id)
             return preview_stream_reply(cfg, int(digits))
 
         track_db_path = cfg["state"]["track_db_path"]
@@ -1324,6 +1329,9 @@ def listen(cfg: Config) -> None:
                 _idle_forever("Telegram lehnt den Bot-Token ab (401)")
             log.warning("Telegram nicht erreichbar (%s), neuer Versuch in 30 s", e)
             time.sleep(30)
+        except Exception as e:
+            log.warning("Unerwartete Antwort beim Start-getUpdates (%s), neuer Versuch in 30 s", e)
+            time.sleep(30)
 
     log.info("Bot-Listener gestartet, warte auf Nachrichten (Chat %s)...", chat_id)
     while True:
@@ -1447,12 +1455,13 @@ def set_reply(cfg: Config, text: str, *, chat_id: str = "") -> str:
         )
         lines = [header]
 
-        if m_count == 0 and total > 0 and o_count == 0 and k_count == total:
-            lines.append(f"Alle {total} Einträge liegen in der Sammlung.")
-        elif m_count == 0 and total > 0 and k_count == total:
-            lines.append(f"Alle {total} Einträge liegen in der Sammlung.")
+        if m_count == 0 and total > 0 and k_count > 0:
+            if o_count == 0:
+                lines.append(f"Alle {total} Einträge liegen in der Sammlung.")
+            else:
+                lines.append(f"Alle {k_count} benannten Einträge liegen in der Sammlung.")
         elif total > 0 and m_count == 0:
-            lines.append(f"Alle {total} Einträge liegen in der Sammlung.")
+            pass
         else:
             missing_entries = check.missing
             for entry in missing_entries[:SET_MAX_ZEILEN]:

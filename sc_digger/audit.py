@@ -360,12 +360,15 @@ def audit_file(
     # 3b. Strukturanalyse rein lesend (kein Schreiben von ID3-Tags, Goldene Regel 4)
     breakdown_ratio: float | None = None
     if analyze_structure:
-        first_kick_s = find_first_kick(path)
-        segments = analyze_structure_segments(path)
-        breakdown_ratio = calculate_breakdown_ratio(segments) if segments else None
-        drop_s = find_drop_start(segments, bpm=bpm, first_kick_s=first_kick_s)
-        log.debug("Struktur %s: erster Kick %s s, Drop %s s, Breakdown-Anteil %s",
-                  path.name, first_kick_s, drop_s, breakdown_ratio)
+        try:
+            first_kick_s = find_first_kick(path)
+            segments = analyze_structure_segments(path)
+            breakdown_ratio = calculate_breakdown_ratio(segments) if segments else None
+            drop_s = find_drop_start(segments, bpm=bpm, first_kick_s=first_kick_s)
+            log.debug("Struktur %s: erster Kick %s s, Drop %s s, Breakdown-Anteil %s",
+                      path.name, first_kick_s, drop_s, breakdown_ratio)
+        except Exception as e:
+            log.warning("Strukturanalyse fehlgeschlagen für %s: %s", path.name, e)
 
     # 4. Speichern in TrackDB
     rec = TrackRecord(
@@ -1134,7 +1137,8 @@ def run_audit(
         print("\n🚨 GEFUNDENE FAKE-TRANSCODES / UPSCALES:")
         for f in fakes:
             cutoff_khz = f.cutoff_hz / 1000 if f.cutoff_hz else 0
-            print(f" - {f.path.name} ({f.format} {f.bitrate_kbps:.0f}k, Cutoff {cutoff_khz:.1f} kHz)")
+            bitrate_str = f"{f.bitrate_kbps:.0f}k" if f.bitrate_kbps is not None else "?k"
+            print(f" - {f.path.name} ({f.format} {bitrate_str}, Cutoff {cutoff_khz:.1f} kHz)")
             print(f"   Grund: {f.reason}")
 
     # Doppelte Aufnahmen

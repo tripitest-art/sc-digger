@@ -19,6 +19,8 @@ from ..common import (
     _m3u8_safe,
     _payload_float,
     _query_float,
+    _require_json_content_type,
+    _same_origin,
     _xml_filename,
     mount_router,
 )
@@ -222,6 +224,9 @@ def mix_page(request: Request):
 # lesen nur; die Playlist landet als M3U8 im Browser, nicht auf der Sammlung.
 @router.post("/api/set-builder")
 async def api_set_builder(request: Request):
+    ct_err = _require_json_content_type(request)
+    if ct_err is not None:
+        return ct_err
     try:
         payload = await request.json()
     except Exception:
@@ -233,6 +238,10 @@ async def api_set_builder(request: Request):
     if raw_ids is None:
         track_ids = None
     elif isinstance(raw_ids, list):
+        if any(isinstance(item, bool) for item in raw_ids):
+            return JSONResponse(
+                {"ok": False, "error": "track_ids müssen Zahlen sein"}, status_code=400
+            )
         try:
             track_ids = [int(item) for item in raw_ids]
         except (TypeError, ValueError):
@@ -318,6 +327,9 @@ async def api_mix_export_xml(request: Request) -> Response:
     - Liest `path_map` optional aus `app.state.cfg.raw.get("rekordbox", {}).get("path_map")` (falls dict, sonst `{}`).
     - Antwortet mit HTTP 200, `media_type="application/xml"`, Header `Content-Disposition: attachment; filename="<bereinigt>.xml"` und dem von `render_set_xml` erzeugten XML-String.
     """
+    ct_err = _require_json_content_type(request)
+    if ct_err is not None:
+        return ct_err
     try:
         payload = await request.json()
     except Exception:

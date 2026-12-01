@@ -13,8 +13,7 @@ from ..collection import NameIndex, NameKey, name_key, normalize, remixer_tokens
 from ..db import FEEDBACK_VALUES, log_activity
 from ..linksource import normalize_url
 from ..output import State
-from . import database
-from .database import (
+from .common import (
     _AUDIO_EXT,
     DEFAULT_LIMIT,
     DIGEST_SORT_FIELDS,
@@ -716,6 +715,8 @@ def save_match_override(
         path = Path(track_db_path)
         if not path.is_file():
             return False
+        from . import database
+
         with database.TrackDB(path) as db:
             if override_type == "clear":
                 db.remove_match_override(sc_id)
@@ -846,6 +847,8 @@ def retry_quarantined_track(
     if removed and track_db_path:
         t_path = Path(track_db_path)
         if t_path.is_file():
+            from . import database
+
             with database.TrackDB(t_path) as db:
                 log_activity(db.db, "web", "retry", sc_id=int(track_id))
                 db.db.commit()

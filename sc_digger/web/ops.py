@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -174,7 +175,7 @@ def _collect_canary(cfg: Any) -> OpsItem:
 
     uri = f"file:{p.resolve().as_posix()}?mode=ro"
     try:
-        with sqlite3.connect(uri, uri=True) as db:
+        with closing(sqlite3.connect(uri, uri=True)) as db:
             tbl = db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='runs'"
             ).fetchone()

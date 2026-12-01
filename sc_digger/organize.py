@@ -557,7 +557,8 @@ def _tag_m4a(path: Path, **kw: object) -> None:
         audio["\xa9cmt"] = [str(kw["comment"])]
     # M4A hat kein Standard-Key-Feld, nutzen wir ein Freitext-Feld
     if kw.get("key_name"):
-        audio["\xa9cmt"] = [f"Key: {kw['key_name']} | {kw.get('comment', '')}".strip(" |")]
+        comment_val = kw.get("comment") or ""
+        audio["\xa9cmt"] = [f"Key: {kw['key_name']} | {comment_val}".strip(" |")]
 
     if kw.get("text_bpm") is not None:
         audio[f"----:com.apple.iTunes:{_TEXTBPM_TAG_KEY}"] = [f"{float(kw['text_bpm']):g}".encode("utf-8")]

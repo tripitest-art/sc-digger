@@ -78,8 +78,9 @@ def backfill_artists(
     by_sc_id: dict[int, str] = {}
     by_norm_url: dict[str, str] = {}
 
+    from contextlib import closing
     track_uri = f"{track_path.resolve().as_uri()}?mode=ro"
-    with sqlite3.connect(track_uri, uri=True) as track_db:
+    with closing(sqlite3.connect(track_uri, uri=True)) as track_db:
         has_tracks_table = bool(
             track_db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tracks'"

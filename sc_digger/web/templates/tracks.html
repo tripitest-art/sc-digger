@@ -707,65 +707,112 @@
       const data = await resp.json();
       const methodLabel = data.method === 'embedding' ? 'Audio-Embedding' :
                           data.method === 'fingerprint' ? 'Chromaprint-Fingerprint' : 'Keine';
+      function makeCloseBtn() {
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn-page btn-xs';
+        closeBtn.textContent = '✕ Schließen';
+        closeBtn.addEventListener('click', () => { panel.hidden = true; });
+        return closeBtn;
+      }
+
+      panel.replaceChildren();
       if (!data.items || data.items.length === 0) {
-        panel.innerHTML = `
-          <div class="similar-panel-header">
-            <strong>🎧 Klanglich ähnliche Tracks (Track #${trackId})</strong>
-            <button type="button" class="btn-page btn-xs" onclick="document.getElementById('similar-panel').hidden=true">✕ Schließen</button>
-          </div>
-          <div class="meta">Keine ähnlichen Aufnahmen gefunden (${methodLabel}).</div>
-        `;
+        const hdr = document.createElement('div');
+        hdr.className = 'similar-panel-header';
+        const titleEl = document.createElement('strong');
+        titleEl.textContent = `🎧 Klanglich ähnliche Tracks (Track #${trackId})`;
+        hdr.append(titleEl, makeCloseBtn());
+        const emptyEl = document.createElement('div');
+        emptyEl.className = 'meta';
+        emptyEl.textContent = `Keine ähnlichen Aufnahmen gefunden (${methodLabel}).`;
+        panel.append(hdr, emptyEl);
         return;
       }
-      let html = `
-        <div class="similar-panel-header">
-          <strong>🎧 Klanglich ähnliche Tracks (Verfahren: ${methodLabel})</strong>
-          <button type="button" class="btn-page btn-xs" onclick="document.getElementById('similar-panel').hidden=true">✕ Schließen</button>
-        </div>
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Rang</th>
-                <th>Artist</th>
-                <th>Titel</th>
-                <th>BPM</th>
-                <th>Key</th>
-                <th>Status</th>
-                <th>Ähnlichkeit</th>
-              </tr>
-            </thead>
-            <tbody>
-      `;
+
+      const hdr = document.createElement('div');
+      hdr.className = 'similar-panel-header';
+      const titleEl = document.createElement('strong');
+      titleEl.textContent = `🎧 Klanglich ähnliche Tracks (Verfahren: ${methodLabel})`;
+      hdr.append(titleEl, makeCloseBtn());
+
+      const scroll = document.createElement('div');
+      scroll.className = 'table-scroll';
+      const tbl = document.createElement('table');
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      for (const label of ['Rang', 'Artist', 'Titel', 'BPM', 'Key', 'Status', 'Ähnlichkeit']) {
+        const th = document.createElement('th');
+        th.textContent = label;
+        headRow.appendChild(th);
+      }
+      thead.appendChild(headRow);
+      const tbody = document.createElement('tbody');
       data.items.forEach((item, idx) => {
         const pct = (item.similarity * 100).toFixed(1) + '%';
         const keyVal = item.key_camelot || item.key || '—';
-        const bpmVal = item.bpm !== null && item.bpm !== undefined ? item.bpm : '—';
-        html += `
-          <tr>
-            <td class="mono" data-label="">${idx + 1}</td>
-            <td data-label=""><strong>${item.artist || '—'}</strong></td>
-            <td data-label="">${item.title || '—'}</td>
-            <td class="mono" data-label="">${bpmVal}</td>
-            <td class="mono" data-label="">${keyVal}</td>
-            <td data-label=""><span class="badge badge-muted">${item.status || '—'}</span></td>
-            <td class="mono" data-label=""><strong>${pct}</strong></td>
-          </tr>
-        `;
+        const bpmVal = item.bpm !== null && item.bpm !== undefined ? String(item.bpm) : '—';
+        const tr = document.createElement('tr');
+
+        const tdRank = document.createElement('td');
+        tdRank.className = 'mono';
+        tdRank.dataset.label = '';
+        tdRank.textContent = String(idx + 1);
+
+        const tdArtist = document.createElement('td');
+        tdArtist.dataset.label = '';
+        const strongArtist = document.createElement('strong');
+        strongArtist.textContent = item.artist || '—';
+        tdArtist.appendChild(strongArtist);
+
+        const tdTitle = document.createElement('td');
+        tdTitle.dataset.label = '';
+        tdTitle.textContent = item.title || '—';
+
+        const tdBpm = document.createElement('td');
+        tdBpm.className = 'mono';
+        tdBpm.dataset.label = '';
+        tdBpm.textContent = bpmVal;
+
+        const tdKey = document.createElement('td');
+        tdKey.className = 'mono';
+        tdKey.dataset.label = '';
+        tdKey.textContent = keyVal;
+
+        const tdStatus = document.createElement('td');
+        tdStatus.dataset.label = '';
+        const badge = document.createElement('span');
+        badge.className = 'badge badge-muted';
+        badge.textContent = item.status || '—';
+        tdStatus.appendChild(badge);
+
+        const tdPct = document.createElement('td');
+        tdPct.className = 'mono';
+        tdPct.dataset.label = '';
+        const strongPct = document.createElement('strong');
+        strongPct.textContent = pct;
+        tdPct.appendChild(strongPct);
+
+        tr.append(tdRank, tdArtist, tdTitle, tdBpm, tdKey, tdStatus, tdPct);
+        tbody.appendChild(tr);
       });
-      html += `
-            </tbody>
-          </table>
-        </div>
-      `;
-      panel.innerHTML = html;
+      tbl.append(thead, tbody);
+      scroll.appendChild(tbl);
+      panel.append(hdr, scroll);
     } catch (err) {
-      panel.innerHTML = `
-        <div class="similar-panel-header">
-          <div class="meta similar-panel-error">Fehler beim Laden der ähnlichen Tracks: ${err.message}</div>
-          <button type="button" class="btn-page btn-xs" onclick="document.getElementById('similar-panel').hidden=true">✕ Schließen</button>
-        </div>
-      `;
+      panel.replaceChildren();
+      const hdr = document.createElement('div');
+      hdr.className = 'similar-panel-header';
+      const errDiv = document.createElement('div');
+      errDiv.className = 'meta similar-panel-error';
+      errDiv.textContent = `Fehler beim Laden der ähnlichen Tracks: ${err.message}`;
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'btn-page btn-xs';
+      closeBtn.textContent = '✕ Schließen';
+      closeBtn.addEventListener('click', () => { panel.hidden = true; });
+      hdr.append(errDiv, closeBtn);
+      panel.appendChild(hdr);
     }
   }
 

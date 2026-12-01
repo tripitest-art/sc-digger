@@ -33,6 +33,15 @@ from ..similarity import (
     find_similar_embeddings,
 )
 from ..tags import normalize_tag
+from .common import (  # noqa: F401
+    _AUDIO_EXT,
+    DEFAULT_LIMIT,
+    DIGEST_SORT_FIELDS,
+    MAX_LIMIT,
+    _connect_readonly,
+    _like_clause,
+    _table_exists,
+)
 
 log = logging.getLogger(__name__)
 
@@ -94,8 +103,6 @@ def _trackdb_init(self: TrackDB, db_path: str | Path, *args: Any, **kwargs: Any)
 TrackDB.__init__ = _trackdb_init  # type: ignore[assignment]
 
 
-_AUDIO_EXT = {".wav", ".aiff", ".aif", ".flac", ".mp3", ".m4a"}
-
 # Spalten, die ein Suchtreffer an die Oberfläche liefert (bewusst ohne Audio-Fingerprint
 # und Qualitätsdetails; die gehören nicht in eine Listenansicht).
 _TRACK_COLUMNS = (
@@ -105,13 +112,8 @@ _TRACK_COLUMNS = (
     "breakdown_ratio", "taste_score", "energy",
 )
 
-# Schutz vor versehentlich riesigen Antworten; das Frontend blättert über offset.
-DEFAULT_LIMIT = 100
-MAX_LIMIT = 200
-
-# Erlaubte Sortierfelder für Tracks und Digest (Issue #427).
+# Erlaubte Sortierfelder für Tracks (Issue #427); DIGEST_SORT_FIELDS kommt aus common.py.
 TRACK_SORT_FIELDS = ("artist", "title", "bpm", "key_camelot", "quality", "status", "taste")
-DIGEST_SORT_FIELDS = ("date", "artist", "title", "download_kind", "status", "feedback", "plays", "likes")
 
 _TRACK_SORT_MAP = {
     "artist": "artist",
@@ -150,25 +152,6 @@ class TrackSearchResult:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
-
-
-def _connect_readonly(db_path: str | Path) -> sqlite3.Connection:
-    """Öffnet eine SQLite-Datei nur lesend mit Zeilen als ``sqlite3.Row``.
-
-    Fehlt die Datei, wirft der Aufruf ``sqlite3.Error``. Der Aufrufer schließt die
-    Verbindung (``contextlib.closing``).
-    """
-    uri = f"file:{Path(db_path).as_posix()}?mode=ro"
-    db = sqlite3.connect(uri, uri=True)
-    db.row_factory = sqlite3.Row
-    return db
-
-
-def _table_exists(db: sqlite3.Connection, name: str) -> bool:
-    row = db.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (name,)
-    ).fetchone()
-    return row is not None
 
 
 def _sc_id_from_path(path: str | None) -> int | None:
@@ -281,23 +264,6 @@ def get_collection_overview(db_path: str | Path) -> CollectionOverview:
         quality_counts=quality_counts,
         format_counts=format_counts,
     )
-
-
-def _like_clause(search: str) -> tuple[str, list[Any]]:
-    """Baut eine parametrisierte Wortsuche auf artist/title; ``%`` und ``_`` werden escaped.
-
-    Mehrere Wörter müssen alle vorkommen (UND), damit ``svetec raw`` den Track
-    ``Svetec – Raw`` findet. Gleiche Semantik wie ``TrackDB.search_tracks``.
-    """
-    clauses: list[str] = []
-    params: list[Any] = []
-    for word in str(search).split():
-        escaped = (
-            word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        )
-        clauses.append("(artist LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')")
-        params.extend((f"%{escaped}%", f"%{escaped}%"))
-    return " AND ".join(clauses), params
 
 
 def query_tracks(
@@ -516,23 +482,20 @@ def _set_builder_entries(
     else:
         ids = []
 
-    where = ["bpm IS NOT NULL", "TRIM(key_camelot) != ''"]
-    params: list[Any] = []
+    base_where = ["bpm IS NOT NULL", "TRIM(key_camelot) != ''"]
+    base_params: list[Any] = []
     if bpm_min is not None:
-        where.append("bpm >= ?")
-        params.append(float(bpm_min))
+        base_where.append("bpm >= ?")
+        base_params.append(float(bpm_min))
     if bpm_max is not None:
-        where.append("bpm <= ?")
-        params.append(float(bpm_max))
+        base_where.append("bpm <= ?")
+        base_params.append(float(bpm_max))
     if status:
-        where.append("status = ?")
-        params.append(status)
-    if ids:
-        where.append(f"id IN ({','.join('?' for _ in ids)})")
-        params.extend(ids)
-    params.append(limit)
+        base_where.append("status = ?")
+        base_params.append(status)
 
     has_confidence = False
+    rows: list[sqlite3.Row] = []
     try:
         with closing(_connect_readonly(track_db_path)) as db:
             if not _table_exists(db, "tracks"):
@@ -551,16 +514,27 @@ def _set_builder_entries(
             )
             if avoid_uncertain and has_confidence:
                 from ..dj_export import RELIABLE_BPM_MIN_CONFIDENCE, RELIABLE_KEY_MIN_MARGIN
-                where.append(
+                base_where.append(
                     "(bpm_confidence IS NULL OR bpm_confidence >= ?) "
                     "AND (key_margin IS NULL OR key_margin >= ?)"
                 )
-                params.insert(-1, RELIABLE_BPM_MIN_CONFIDENCE)
-                params.insert(-1, RELIABLE_KEY_MIN_MARGIN)
-            rows = db.execute(
-                f"SELECT {select_cols} FROM tracks WHERE {' AND '.join(where)} ORDER BY id ASC LIMIT ?",
-                params,
-            ).fetchall()
+                base_params.extend((RELIABLE_BPM_MIN_CONFIDENCE, RELIABLE_KEY_MIN_MARGIN))
+
+            id_chunks = [ids[i:i + 500] for i in range(0, len(ids), 500)] if ids else [[]]
+            for chunk in id_chunks:
+                remaining = limit - len(rows)
+                if remaining <= 0:
+                    break
+                where = list(base_where)
+                params = list(base_params)
+                if chunk:
+                    where.append(f"id IN ({','.join('?' for _ in chunk)})")
+                    params.extend(chunk)
+                params.append(remaining)
+                rows.extend(db.execute(
+                    f"SELECT {select_cols} FROM tracks WHERE {' AND '.join(where)} ORDER BY id ASC LIMIT ?",
+                    params,
+                ).fetchall())
     except sqlite3.Error:
         return []
 

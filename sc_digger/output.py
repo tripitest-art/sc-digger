@@ -503,7 +503,10 @@ def build_digest_messages(
     Digest wird trotzdem gebaut."""
     shown = tracks if max_items is None else tracks[:max_items]
 
-    store_tracks = [t for t in shown if t.download_kind == DownloadKind.STORE and t.purchase_url]
+    store_tracks = [
+        t for t in shown
+        if t.download_kind == DownloadKind.STORE and (t.purchase_url or t.download_link)
+    ]
     gate_tracks = [t for t in shown if t.download_kind in _GATE_KINDS and t.download_link]
     if store_tracks or gate_tracks:
         cfg_to_use = cfg
@@ -520,7 +523,9 @@ def build_digest_messages(
                 from .db import TrackDB
                 with TrackDB(cfg_to_use["state"]["track_db_path"]) as db:
                     for t in store_tracks:
-                        db.upsert_store_item(t.id, t.title, t.artist, t.purchase_url, t.purchase_title)
+                        db.upsert_store_item(
+                            t.id, t.title, t.artist, t.purchase_url or t.download_link, t.purchase_title
+                        )
                     for t in gate_tracks:
                         db.upsert_gate_item(
                             t.id, t.title, t.artist, t.download_link, t.download_kind.value

@@ -40,6 +40,47 @@ _env.globals["change_badge"] = change_badge
 # Feste Status-Plaketten (Issue #595) für das Makro status_badge in _components.html.
 _env.globals["badge_for"] = badge_for
 
+_AUDIO_EXT = {".wav", ".aiff", ".aif", ".flac", ".mp3", ".m4a"}
+DEFAULT_LIMIT = 100
+MAX_LIMIT = 200
+DIGEST_SORT_FIELDS = ("date", "artist", "title", "download_kind", "status", "feedback", "plays", "likes")
+
+
+def _connect_readonly(db_path: str | Path) -> sqlite3.Connection:
+    """Öffnet eine SQLite-Datei nur lesend mit Zeilen als ``sqlite3.Row``.
+
+    Fehlt die Datei, wirft der Aufruf ``sqlite3.Error``. Der Aufrufer schließt die
+    Verbindung (``contextlib.closing``).
+    """
+    uri = f"file:{Path(db_path).as_posix()}?mode=ro"
+    db = sqlite3.connect(uri, uri=True)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def _table_exists(db: sqlite3.Connection, name: str) -> bool:
+    row = db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    ).fetchone()
+    return row is not None
+
+
+def _like_clause(search: str) -> tuple[str, list[Any]]:
+    """Baut eine parametrisierte Wortsuche auf artist/title; ``%`` und ``_`` werden escaped.
+
+    Mehrere Wörter müssen alle vorkommen (UND), damit ``svetec raw`` den Track
+    ``Svetec – Raw`` findet. Gleiche Semantik wie ``TrackDB.search_tracks``.
+    """
+    clauses: list[str] = []
+    params: list[Any] = []
+    for word in str(search).split():
+        escaped = (
+            word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        clauses.append("(artist LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')")
+        params.extend((f"%{escaped}%", f"%{escaped}%"))
+    return " AND ".join(clauses), params
+
 
 def _render(template_name: str, *, status_code: int = 200, **context: Any) -> HTMLResponse:
     """Rendert ein Jinja2-Template aus dem Web-Templates-Ordner als HTMLResponse."""
@@ -137,8 +178,22 @@ class FailureTracker:
             return 0.0
         return remaining
 
+    def _prune(self, now: float) -> None:
+        """Entfernt abgelaufene Fenster und Sperren, damit der Speicher begrenzt bleibt."""
+        expired_locks = [k for k, until in self._locked_until.items() if until <= now]
+        for k in expired_locks:
+            del self._locked_until[k]
+        stale_failures = [
+            k for k, stamps in self._failures.items()
+            if not stamps or now - stamps[-1] > self._window
+        ]
+        for k in stale_failures:
+            del self._failures[k]
+
     def fail(self, key: str) -> None:
         now = self._clock()
+        if len(self._failures) > 256 or len(self._locked_until) > 256:
+            self._prune(now)
         stamps = self._failures.setdefault(key, deque())
         stamps.append(now)
         # Fehlversuche außerhalb des Fensters zählen nicht mehr.

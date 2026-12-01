@@ -94,7 +94,7 @@ def test_run_intake_cli_sendet_zeilen_per_telegram(monkeypatch, capsys):
     gesendet = []
     monkeypatch.setattr(m, "send_telegram", lambda cfg, text, *a, **k: gesendet.append(text))
     assert m.run_intake_cli(Config({}), dry_run=False, no_telegram=False) == 2
-    assert gesendet == ["📥 Eingang\n✅ A – B"]
+    assert gesendet == [["📥 Eingang\n✅ A – B"]]
     assert capsys.readouterr().out == ""
 
 

@@ -452,8 +452,9 @@ def collection_names(db_path: Path | str) -> list[tuple[str | None, str]]:
     if not path_obj.is_file():
         return []
     try:
+        from contextlib import closing
         uri = f"file:{path_obj.as_posix()}?mode=ro"
-        with sqlite3.connect(uri, uri=True) as db:
+        with closing(sqlite3.connect(uri, uri=True)) as db:
             db.row_factory = sqlite3.Row
             table_row = db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='tracks'"

@@ -125,6 +125,19 @@ def api_audit_report(request: Request):
     return RedirectResponse(url="/audit-report.html", status_code=307)
 
 
+@router.get("/audit-report.html", response_class=HTMLResponse)
+def audit_report_html(request: Request):
+    """Liefert den zuletzt erzeugten Audit-Bericht direkt aus.
+
+    `/api/audit/report` leitet hierher um; solange diese Route fehlte, lief die Weiterleitung
+    ins 404 (Befund aus dem Projekt-Audit, #796).
+    """
+    report_path = _audit_report_path(request.app.state.cfg)
+    if not report_path.is_file():
+        return PlainTextResponse("Kein Audit-Bericht vorhanden", status_code=404)
+    return HTMLResponse(report_path.read_text(encoding="utf-8", errors="replace"))
+
+
 @router.get("/glossar", response_class=HTMLResponse)
 def glossar_page(request: Request):
     # Rendert direkt aus glossary.py: keine zweite Pflege neben docs/glossar.md.
