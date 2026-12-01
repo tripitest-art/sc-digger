@@ -66,13 +66,15 @@ def test_alle_bereichs_router_registrieren_ueber_den_gemeinsamen_helfer():
     ]
     assert module, "keine Router-Module gefunden"
 
-    without_helper = []
-    for mod in module:
-        quelle = inspect.getsource(mod)
-        if "def register(" not in quelle:
-            continue
-        if "mount_router(app, router)" not in quelle or "app.router.routes.extend" in quelle:
-            without_helper.append(mod.__name__)
+    without_helper = [
+        mod.__name__
+        for mod in module
+        if "def register(" in inspect.getsource(mod)
+        and (
+            "mount_router(app, router)" not in inspect.getsource(mod)
+            or "app.router.routes.extend" in inspect.getsource(mod)
+        )
+    ]
 
     assert without_helper == []
 
