@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% from "_components.html" import empty_state %}
+
+{% block title %}Verlauf – sc-digger{% endblock %}
+
+{% block meta %}
+<style>
+  .track-link { color: inherit; text-decoration: none; }
+  .track-link:hover, .track-link:focus-visible { color: var(--accent-primary); text-decoration: underline; }
+  .verlauf-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .verlauf-date { white-space: nowrap; font-size: 0.78rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="verlauf-toolbar">
+    <div>
+      <h1 class="m-0">Verlauf</h1>
+      <p class="meta mt-1 mb-0">
+        Letzte Änderungen an Tracks aus Web und Bot &middot;
+        <strong>{{ total }}</strong> Einträge
+        {% if total_pages > 1 %}&middot; Seite {{ page }} von {{ total_pages }}{% endif %}
+      </p>
+    </div>
+    <a href="/" class="btn-page btn-sm">&larr; Zur Startseite</a>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title m-0">Aktivitäten</h2>
+  </div>
+  {% if entries %}
+  <div class="table-scroll">
+  <table>
+    <thead>
+      <tr>
+        <th>Zeit</th>
+        <th>Quelle</th>
+        <th>Aktion</th>
+        <th>SoundCloud-ID</th>
+        <th>Detail</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for entry in entries %}
+      <tr data-verlauf-row>
+        <td class="mono meta verlauf-date">{{ entry.at | localtime }}</td>
+        <td><span class="badge">{{ entry.source }}</span></td>
+        <td class="mono">{{ entry.action }}</td>
+        <td class="mono">
+          {% if entry.sc_id %}
+          <a class="track-link" href="/track/sc/{{ entry.sc_id }}">{{ entry.sc_id }}</a>
+          {% else %}
+          —
+          {% endif %}
+        </td>
+        <td>{{ entry.detail if entry.detail is not none else "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  {{ empty_state("Noch keine Verlaufseinträge vorhanden.", "/") }}
+  {% endif %}
+
+  {% if total > 0 %}
+  <div class="pager">
+    <div class="meta">
+      Seite {{ page }} von {{ total_pages }} ({{ total }} Einträge gesamt)
+    </div>
+    <div class="pager-buttons">
+      <a href="{{ prev_url or '#' }}" class="btn-page {% if not prev_url %}disabled{% endif %}">
+        &larr; Vorherige
+      </a>
+      <a href="{{ next_url or '#' }}" class="btn-page {% if not next_url %}disabled{% endif %}">
+        Nächste &rarr;
+      </a>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

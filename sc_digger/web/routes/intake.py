@@ -101,7 +101,11 @@ async def api_retry(request: Request):
         return JSONResponse(
             {"ok": False, "error": "track_id muss eine Zahl sein"}, status_code=400
         )
-    if retry_quarantined_track(request.app.state.cfg["state"]["db_path"], track_id_int):
+    if retry_quarantined_track(
+        request.app.state.cfg["state"]["db_path"],
+        track_id_int,
+        track_db_path=request.app.state.cfg["state"].get("track_db_path"),
+    ):
         return JSONResponse({"ok": True})
     return JSONResponse({"ok": False, "error": "Track nicht in Quarantäne"})
 

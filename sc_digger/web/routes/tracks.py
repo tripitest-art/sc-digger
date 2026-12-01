@@ -14,7 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 
-from ...db import TrackDB
+from ...db import TrackDB, log_activity
 from ...tags import normalize_tag
 from ..audio import resolve_playable_path
 from ..common import (
@@ -241,6 +241,8 @@ async def api_track_add_tag(request: Request, track_id: int):
         if track is None:
             return JSONResponse({"error": "Track nicht gefunden"}, status_code=404)
         db.add_track_tag(track_id, norm_tag)
+        log_activity(db.db, "web", "tag", sc_id=track.sc_id, detail=norm_tag)
+        db.db.commit()
         tags = db.get_track_tags(track_id)
     return JSONResponse({"tag": norm_tag, "tags": tags})
 

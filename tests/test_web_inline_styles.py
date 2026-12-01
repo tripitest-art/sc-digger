@@ -114,6 +114,13 @@ def test_no_static_inline_styles_in_status_and_tracks():
         assert len(static_styles) == 0, f"Unerwartete statische Inline-Styles in {name}: {static_styles}"
 
 
+def test_no_static_inline_styles_in_all_templates():
+    for path in sorted(TEMPLATES.glob("*.html")):
+        text = path.read_text(encoding="utf-8")
+        static_styles = [s for s in re.findall(r'style="([^"]*)"', text) if "{{" not in s]
+        assert len(static_styles) == 0, f"Unerwartete statische Inline-Styles in {path.name}: {static_styles}"
+
+
 @pytest.mark.parametrize("route", [
     "/",
     "/tracks",
