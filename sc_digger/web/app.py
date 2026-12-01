@@ -81,7 +81,6 @@ from .common import (
     _unauthorized,
     _xml_filename,
     client_key,
-    mount_router,
     tasks_path,
 )
 from .configedit import (
