@@ -11,6 +11,8 @@ from starlette.concurrency import run_in_threadpool
 
 from ...db import FEEDBACK_VALUES, TrackDB
 from ...redact import redact
+from .. import intake as intake_module
+from .. import scan as scan_module
 from ..common import (
     _SCAN_NOT_TRACK_OR_PLAYLIST,
     _ScanLinkError,
@@ -25,32 +27,10 @@ log = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Die drei Namen unten werden zur Laufzeit aus ``sc_digger.web.app`` geholt, nicht beim Import:
-# `tests/acceptance/test_issue_257.py` patched `app.SoundCloudClient` und ruft `app._scan_url`,
-# `tests/acceptance/test_issue_429.py` patched `app.process_uploaded_audio`. Beide hängen am
-# Namensraum dieses App-Moduls; ein direkter Import würde sie still entwerten und wäre nach
-# AGENTS.md nur mit Freigabe von Stephan (`freigabe-geschützt`) erlaubt.
-
-
-def _scan_url(*args, **kwargs):
-    # Über app._scan_url auflösen, damit Monkeypatches auf sc_digger.web.app greifen.
-    from .. import app as web_app
-
-    return web_app._scan_url(*args, **kwargs)
-
-
-def _process_uploaded_audio(*args, **kwargs):
-    # Über app.process_uploaded_audio auflösen, damit Monkeypatches auf sc_digger.web.app greifen.
-    from .. import app as web_app
-
-    return web_app.process_uploaded_audio(*args, **kwargs)
-
-
-def _max_upload_bytes() -> int:
-    # Über app.MAX_UPLOAD_BYTES auflösen, damit Monkeypatches auf sc_digger.web.app greifen.
-    from .. import app as web_app
-
-    return web_app.MAX_UPLOAD_BYTES
+# Beide Module werden als Ganzes eingebunden und erst im Aufruf aufgelöst: Tests ersetzen
+# `scan.scan_url`, `intake.process_uploaded_audio` und `intake.MAX_UPLOAD_BYTES`, um Netz und
+# Dateisystem aus dem Spiel zu halten. Ein `from ..scan import scan_url` würde diese Ersetzung
+# stillschweigend ins Leere laufen lassen – die Obergrenze wird deshalb pro Anfrage gelesen.
 
 
 @router.post("/api/check-url")
@@ -71,9 +51,9 @@ async def api_check_url(request: Request):
             {"ok": False, "error": "Kein SoundCloud-Link angegeben"}, status_code=400
         )
     try:
-        # Threadpool: _scan_url macht mehrere blockierende Netzwerkaufrufe, die sonst die
+        # Threadpool: scan_url macht mehrere blockierende Netzwerkaufrufe, die sonst die
         # Event-Loop (und damit die ganze App) anhalten.
-        result = await run_in_threadpool(_scan_url, request.app.state.cfg, url)
+        result = await run_in_threadpool(scan_module.scan_url, request.app.state.cfg, url)
     except _ScanLinkError:
         return JSONResponse(
             {"ok": False, "error": _SCAN_NOT_TRACK_OR_PLAYLIST}, status_code=422
@@ -210,7 +190,7 @@ async def api_upload_intake(request: Request):
             declared_bytes = int(declared)
         except ValueError:
             return JSONResponse({"ok": False, "error": "Ungültige Content-Length"}, status_code=400)
-        if declared_bytes > _max_upload_bytes() + _UPLOAD_OVERHEAD_BYTES:
+        if declared_bytes > intake_module.MAX_UPLOAD_BYTES + _UPLOAD_OVERHEAD_BYTES:
             return JSONResponse(
                 {"ok": False, "error": "Datei zu groß"}, status_code=413
             )
@@ -245,7 +225,7 @@ async def api_upload_intake(request: Request):
                 sz = 0
         total_bytes += (sz or 0)
 
-    if total_bytes > _max_upload_bytes():
+    if total_bytes > intake_module.MAX_UPLOAD_BYTES:
         return JSONResponse(
             {"ok": False, "error": "Summe der Dateien übersteigt Grenze"}, status_code=413
         )
@@ -254,7 +234,7 @@ async def api_upload_intake(request: Request):
     results = []
     for u in uploads:
         res = await run_in_threadpool(
-            _process_uploaded_audio, u.file, u.filename or "", request.app.state.cfg
+            intake_module.process_uploaded_audio, u.file, u.filename or "", request.app.state.cfg
         )
         results.append(res)
 

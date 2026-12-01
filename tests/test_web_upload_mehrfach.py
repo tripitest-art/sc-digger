@@ -6,9 +6,9 @@ from fastapi.testclient import TestClient
 import pytest
 
 from sc_digger.models import Config
-from sc_digger.web import app as webapp
-from sc_digger.web.app import MAX_UPLOAD_BYTES, create_app
-from sc_digger.web.intake import UploadResult
+from sc_digger.web import intake as intake_module
+from sc_digger.web.app import create_app
+from sc_digger.web.intake import MAX_UPLOAD_BYTES, UploadResult
 
 ROOT = Path(__file__).resolve().parents[1]
 PASSWORD = "geheim-upload"
@@ -37,8 +37,8 @@ def test_sum_exceeds_max_bytes_returns_413(tmp_path, monkeypatch):
         calls.append(filename)
         return UploadResult(ok=True, filename=filename, status="inbox", message="ok")
 
-    monkeypatch.setattr(webapp, "process_uploaded_audio", fake)
-    monkeypatch.setattr(webapp, "MAX_UPLOAD_BYTES", 10)
+    monkeypatch.setattr(intake_module, "process_uploaded_audio", fake)
+    monkeypatch.setattr(intake_module, "MAX_UPLOAD_BYTES", 10)
     client = client_for(tmp_path)
 
     # 413 wenn Summe der Dateien Grenze übersteigt
@@ -64,7 +64,7 @@ def test_too_large_single_file_does_not_abort_other_files(tmp_path, monkeypatch)
             )
         return UploadResult(ok=True, filename=filename, status="inbox", message="abgelegt")
 
-    monkeypatch.setattr(webapp, "process_uploaded_audio", fake)
+    monkeypatch.setattr(intake_module, "process_uploaded_audio", fake)
     client = client_for(tmp_path)
 
     r = client.post(
@@ -92,7 +92,7 @@ def test_status_code_422_when_all_files_fail(tmp_path, monkeypatch):
             return UploadResult(ok=False, filename=filename, status="rejected", message="128 kbps")
         return UploadResult(ok=False, filename=filename, status="error", message="Korrupt")
 
-    monkeypatch.setattr(webapp, "process_uploaded_audio", fake)
+    monkeypatch.setattr(intake_module, "process_uploaded_audio", fake)
     client = client_for(tmp_path)
 
     r = client.post(
@@ -114,7 +114,7 @@ def test_html_fallback_on_form_document_submission(tmp_path, monkeypatch):
     def fake(file_bytes, filename, cfg, max_bytes=None):
         return UploadResult(ok=True, filename=filename, status="inbox", message="abgelegt", bpm=150.0, key_camelot="8A")
 
-    monkeypatch.setattr(webapp, "process_uploaded_audio", fake)
+    monkeypatch.setattr(intake_module, "process_uploaded_audio", fake)
     client = client_for(tmp_path)
 
     r = client.post(
@@ -136,7 +136,7 @@ def test_files_and_file_combined(tmp_path, monkeypatch):
         order.append(filename)
         return UploadResult(ok=True, filename=filename, status="inbox", message="abgelegt")
 
-    monkeypatch.setattr(webapp, "process_uploaded_audio", fake)
+    monkeypatch.setattr(intake_module, "process_uploaded_audio", fake)
     client = client_for(tmp_path)
 
     r = client.post(

@@ -18,11 +18,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-import sc_digger.web.app as app_module
 import sc_digger.web.intake as intake_module
+import sc_digger.web.scan as scan_module
 from sc_digger import analysis, preview, quality, stems, structure
 from sc_digger.models import Config
-from sc_digger.soundcloud import SoundCloudClient
+from sc_digger.soundcloud import SoundCloudClient, SoundCloudError
 from sc_digger.web.app import create_app
 from sc_digger.web.intake import process_uploaded_audio
 
@@ -181,13 +181,13 @@ def test_upload_failed_check_note_not_returned_to_browser(tmp_path, monkeypatch,
 
 @pytest.mark.parametrize("exc", [
     RuntimeError(f"Request fehlgeschlagen: https://api-v2.soundcloud.com/x?client_id=abc&path={SECRET_PATH}"),
-    app_module.SoundCloudError(f"Request fehlgeschlagen: {SECRET_PATH}"),
+    SoundCloudError(f"Request fehlgeschlagen: {SECRET_PATH}"),
 ])
 def test_check_url_error_text_not_sent_to_browser(tmp_path, monkeypatch, exc):
     def boom(cfg, url):
         raise exc
 
-    monkeypatch.setattr(app_module, "_scan_url", boom)
+    monkeypatch.setattr(scan_module, "scan_url", boom)
     r = client_for(tmp_path).post(
         "/api/check-url", json={"url": "https://soundcloud.com/x"},
         auth=("sc", PASSWORD), headers=ORIGIN,
@@ -206,7 +206,7 @@ def test_check_url_wrong_kind_message_still_reaches_browser(tmp_path, monkeypatc
         def resolve_kind(self, url):
             return "user"
 
-    monkeypatch.setattr(app_module, "SoundCloudClient", FakeSC)
+    monkeypatch.setattr(scan_module, "SoundCloudClient", FakeSC)
     r = client_for(tmp_path).post(
         "/api/check-url", json={"url": "https://soundcloud.com/x"},
         auth=("sc", PASSWORD), headers=ORIGIN,
@@ -230,7 +230,7 @@ def test_upload_runs_off_the_event_loop(tmp_path, monkeypatch):
         seen["thread"] = threading.current_thread().name
         return intake_module.UploadResult(ok=True, filename=filename, status="inbox", message="ok")
 
-    monkeypatch.setattr(app_module, "process_uploaded_audio", fake)
+    monkeypatch.setattr(intake_module, "process_uploaded_audio", fake)
     r = client_for(tmp_path).post(
         "/api/upload-intake", files={"file": ("t.wav", b"RIFF", "audio/wav")},
         auth=("sc", PASSWORD), headers=ORIGIN,
@@ -251,7 +251,7 @@ def test_check_url_runs_off_the_event_loop(tmp_path, monkeypatch):
             seen["on_loop"] = False
         return {"kind": "track", "source": "x", "total": 0, "tracks": []}
 
-    monkeypatch.setattr(app_module, "_scan_url", fake)
+    monkeypatch.setattr(scan_module, "scan_url", fake)
     r = client_for(tmp_path).post(
         "/api/check-url", json={"url": "https://soundcloud.com/x"},
         auth=("sc", PASSWORD), headers=ORIGIN,
@@ -279,24 +279,30 @@ def test_oversize_upload_is_rejected_and_leaves_no_file(tmp_path):
     assert [p.name for p in intake.iterdir()] == []  # weder Zieldatei noch .part
 
 
-def test_route_returns_413_for_oversize_body_while_copying(tmp_path, monkeypatch):
+def test_route_returns_413_for_oversize_upload(tmp_path, monkeypatch):
+    """Route und Verarbeitung lesen dasselbe Limit (``intake.MAX_UPLOAD_BYTES``); damit schlägt
+    schon die Summenprüfung vor dem Kopieren zu, und es entsteht keine Teildatei. Der Pfad
+    „Abbruch mitten im Kopieren“ bleibt über ``test_copy_stream_aborts_above_limit`` und
+    ``test_oversize_upload_is_rejected_and_leaves_no_file`` abgedeckt."""
     monkeypatch.setattr(intake_module, "MAX_UPLOAD_BYTES", 1024)
     r = client_for(tmp_path).post(
         "/api/upload-intake", files={"file": ("gross.wav", b"x" * 4096, "audio/wav")},
         auth=("sc", PASSWORD), headers=ORIGIN,
     )
     assert r.status_code == 413
-    assert r.json()["status"] == "too_large"
+    assert r.json()["ok"] is False
+    intake_dir = tmp_path / "intake"
+    assert not intake_dir.exists() or [p.name for p in intake_dir.iterdir()] == []
 
 
 def test_route_rejects_oversize_content_length_before_reading_body(tmp_path, monkeypatch):
     called = []
-    monkeypatch.setattr(app_module, "process_uploaded_audio", lambda *a, **k: called.append(1))
+    monkeypatch.setattr(intake_module, "process_uploaded_audio", lambda *a, **k: called.append(1))
     r = client_for(tmp_path).post(
         "/api/upload-intake", content=b"x",
         auth=("sc", PASSWORD),
         headers={**ORIGIN, "content-type": "multipart/form-data; boundary=x",
-                 "content-length": str(app_module.MAX_UPLOAD_BYTES + 10 * 1024 * 1024)},
+                 "content-length": str(intake_module.MAX_UPLOAD_BYTES + 10 * 1024 * 1024)},
     )
     assert r.status_code == 413
     assert called == []

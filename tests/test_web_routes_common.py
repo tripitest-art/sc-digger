@@ -1,6 +1,7 @@
 """Gemeinsame Helfer der Bereichs-Router (`sc_digger.web.common.mount_router`, `tasks_path`)."""
 from __future__ import annotations
 
+import ast
 import importlib
 import inspect
 import pkgutil
@@ -88,3 +89,23 @@ def test_ausgelagerte_router_bringen_ihre_routen_mit(name):
 
     assert app_router.routes == list(mod.router.routes)
     assert app_router.routes, f"{name}.register hängt keine Routen an"
+
+
+def test_intake_routes_holen_nichts_zurueck_aus_dem_app_modul():
+    """Scanner und Upload kommen aus ihren Heimatmodulen, nicht über `sc_digger.web.app`.
+
+    Der #788-Review hat die Rückwärtskopplung dort bemängelt (Kann-Punkt 4): die Routen holten
+    `_scan_url`, `process_uploaded_audio` und `MAX_UPLOAD_BYTES` zur Laufzeit aus dem App-Modul.
+    `sc_digger.web.routes.digest` macht das für `query_digest` noch genauso.
+    """
+    mod = importlib.import_module("sc_digger.web.routes.intake")
+    baum = ast.parse(inspect.getsource(mod))
+    namen = [
+        alias.asname or alias.name
+        for knoten in ast.walk(baum)
+        if isinstance(knoten, ast.ImportFrom)
+        for alias in knoten.names
+    ]
+
+    assert "app" not in namen
+    assert "web_app" not in namen

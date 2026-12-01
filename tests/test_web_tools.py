@@ -6,7 +6,7 @@ Ergänzen den Akzeptanztest um die Web-Schicht:
 * ``POST /api/check-url`` prüft Anmeldung, Herkunft und Payload, wandelt Playlist- und
   Track-Links über einen Fake-Client in JSON um und schreibt nichts.
 
-Kein Netz: ``SoundCloudClient`` wird im Modul ``sc_digger.web.app`` durch einen Fake ersetzt.
+Kein Netz: ``SoundCloudClient`` wird im Modul ``sc_digger.web.scan`` durch einen Fake ersetzt.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-import sc_digger.web.app as app_module
+import sc_digger.web.scan as scan_module
 from sc_digger.db import QualityStatus, TrackDB, TrackRecord, TrackStatus
 from sc_digger.models import Config, Track
 from sc_digger.web.app import create_app
@@ -74,7 +74,7 @@ def make_track(
 
 
 def fake_sc(monkeypatch, *, kind="playlist", playlist=("Playlist", []), station=("Station", [])):
-    """Ersetzt SoundCloudClient im Web-Modul; kein Netz, feste Antworten je ``kind``."""
+    """Ersetzt SoundCloudClient im Scan-Modul; kein Netz, feste Antworten je ``kind``."""
 
     class _Fake:
         def __init__(self, request_delay: float = 0.6):
@@ -89,7 +89,7 @@ def fake_sc(monkeypatch, *, kind="playlist", playlist=("Playlist", []), station=
         def track_station(self, url: str, limit: int = 50):
             return station
 
-    monkeypatch.setattr(app_module, "SoundCloudClient", _Fake)
+    monkeypatch.setattr(scan_module, "SoundCloudClient", _Fake)
 
 
 def seed_track_db(tmp_path: Path) -> Path:
