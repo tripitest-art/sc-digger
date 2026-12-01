@@ -17,12 +17,19 @@ from ..common import (
     _UPLOAD_OVERHEAD_BYTES,
     _env,
     _same_origin,
+    mount_router,
 )
 from ..database import retry_quarantined_track, save_match_override, save_track_feedback
 
 log = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# Die drei Namen unten werden zur Laufzeit aus ``sc_digger.web.app`` geholt, nicht beim Import:
+# `tests/acceptance/test_issue_257.py` patched `app.SoundCloudClient` und ruft `app._scan_url`,
+# `tests/acceptance/test_issue_429.py` patched `app.process_uploaded_audio`. Beide hängen am
+# Namensraum dieses App-Moduls; ein direkter Import würde sie still entwerten und wäre nach
+# AGENTS.md nur mit Freigabe von Stephan (`freigabe-geschützt`) erlaubt.
 
 
 def _scan_url(*args, **kwargs):
@@ -319,6 +326,4 @@ async def api_upload_intake(request: Request):
 
 def register(app) -> None:
     """Hängt die Routen dieses Bereichs an die App (Reihenfolge wie bisher)."""
-    app.router.routes.extend(router.routes)
-    if hasattr(app.router, "_mark_routes_changed"):
-        app.router._mark_routes_changed()
+    mount_router(app, router)

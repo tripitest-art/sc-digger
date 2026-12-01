@@ -47,6 +47,24 @@ def _render(template_name: str, *, status_code: int = 200, **context: Any) -> HT
     return HTMLResponse(template.render(**context), status_code=status_code)
 
 
+def mount_router(app, router) -> None:
+    """Hängt die Routen eines ``APIRouter`` an die App, ohne die Reihenfolge zu ändern.
+
+    Direkt an ``app.router.routes`` angehängt statt über ``include_router``: so landen die
+    Routen eines Bereichs am Ende, die bereits registrierten behalten ihre Position
+    (``tests/test_web_tracks_router.py`` prüft die Reihenfolge). ``_mark_routes_changed``
+    ist privat und fehlt in älteren Starlette-Versionen, deshalb die Prüfung.
+    """
+    app.router.routes.extend(router.routes)
+    if hasattr(app.router, "_mark_routes_changed"):
+        app.router._mark_routes_changed()
+
+
+def tasks_path(cfg: Config) -> Path:
+    """Zustandsdatei der Wartungsaufgaben (`web-tasks.json`) neben der State-DB."""
+    return Path(cfg["state"]["db_path"]).parent / "web-tasks.json"
+
+
 def _unauthorized() -> PlainTextResponse:
     return PlainTextResponse(
         "Anmeldung erforderlich",

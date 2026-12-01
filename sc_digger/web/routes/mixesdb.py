@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ... import mixesdb
 from ...mixesdb import collection_names
-from ..common import _render
+from ..common import _render, mount_router
 from ..database import _connect_readonly, _table_exists
 
 router = APIRouter()
@@ -83,6 +83,4 @@ async def mixesdb_page(request: Request):
 
 def register(app) -> None:
     """Hängt die MixesDB-Seite an die App."""
-    app.router.routes.extend(router.routes)
-    if hasattr(app.router, "_mark_routes_changed"):
-        app.router._mark_routes_changed()
+    mount_router(app, router)

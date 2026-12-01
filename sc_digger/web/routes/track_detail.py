@@ -8,7 +8,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from ..common import _render
+from ..common import _render, mount_router
 from ..stream_preview import preview_enabled
 from ..track_life import collect_track_life
 
@@ -46,6 +46,4 @@ def track_life_page(request: Request, sc_id: str):
 
 def register(app) -> None:
     """Hängt die Route der Track-Detailseite an die App."""
-    app.router.routes.extend(router.routes)
-    if hasattr(app.router, "_mark_routes_changed"):
-        app.router._mark_routes_changed()
+    mount_router(app, router)

@@ -81,6 +81,8 @@ from .common import (
     _unauthorized,
     _xml_filename,
     client_key,
+    mount_router,
+    tasks_path,
 )
 from .configedit import (
     apply_form,
@@ -283,9 +285,6 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
         dict(maintenance_runners) if maintenance_runners is not None else default_runners(cfg)
     )
 
-    def _tasks_path() -> Path:
-        return Path(app.state.cfg["state"]["db_path"]).parent / "web-tasks.json"
-
     app.state.password = password
     app.state.allow_anonymous = allow_anonymous
     app.state.login_limit = login_limit
@@ -329,7 +328,7 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
     def index(request: Request):
         snap = collect_status(app.state.cfg)
         maintenance = {
-            action: {"label": label, "state": read_task_state(_tasks_path(), action)}
+            action: {"label": label, "state": read_task_state(tasks_path(app.state.cfg), action)}
             for action, label in action_labels().items() if action in app.state.maintenance_runners
         }
         overview = get_collection_overview(app.state.cfg["state"]["track_db_path"])
@@ -452,7 +451,7 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
         runner = app.state.maintenance_runners.get(action)
         if runner is None:
             return JSONResponse({"ok": False, "error": "unbekannte Aktion"}, status_code=404)
-        if not start_task(action, runner, state_path=_tasks_path()):
+        if not start_task(action, runner, state_path=tasks_path(app.state.cfg)):
             return JSONResponse({"ok": False, "error": "läuft bereits", "action": action},
                                 status_code=409)
         return JSONResponse({"ok": True, "action": action}, status_code=202)
@@ -460,7 +459,7 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
     @app.get("/api/maintenance")
     def api_maintenance(request: Request):
         return JSONResponse({
-            action: read_task_state(_tasks_path(), action)
+            action: read_task_state(tasks_path(app.state.cfg), action)
             for action in app.state.maintenance_runners
         })
 

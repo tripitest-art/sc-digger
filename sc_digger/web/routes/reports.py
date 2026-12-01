@@ -13,17 +13,13 @@ from fastapi.responses import (
 )
 
 from ..audit_page import read_last_report
-from ..common import _env
+from ..common import _env, mount_router, tasks_path
 from ..glossary import GLOSSAR, STATUS_BADGES
 from ..smartlist_page import collect_smartlists, smartlist_m3u8, tracks_for_smartlist
 from ..statistik import collect_statistics
 from ..tasks import action_labels, read_task_state
 
 router = APIRouter()
-
-
-def _tasks_path(cfg) -> Path:
-    return Path(cfg["state"]["db_path"]).parent / "web-tasks.json"
 
 
 def _audit_report_path(cfg) -> Path:
@@ -111,7 +107,7 @@ def api_statistik(request: Request):
 def audit_page(request: Request):
     cfg = request.app.state.cfg
     report = read_last_report(_audit_report_path(cfg))
-    task_state = read_task_state(_tasks_path(cfg), "audit")
+    task_state = read_task_state(tasks_path(cfg), "audit")
     action_label = action_labels().get("audit", "Sammlungs-Audit starten")
     template = _env.get_template("audit.html")
     return HTMLResponse(template.render(
@@ -138,6 +134,4 @@ def glossar_page(request: Request):
 
 def register(app) -> None:
     """Hängt die Routen dieses Bereichs an die App (Reihenfolge wie bisher)."""
-    app.router.routes.extend(router.routes)
-    if hasattr(app.router, "_mark_routes_changed"):
-        app.router._mark_routes_changed()
+    mount_router(app, router)
