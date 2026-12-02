@@ -88,11 +88,13 @@ class AuditSummary:
     corrupt: int = 0
     duration_sec: float = 0.0
     results: list[AuditResult] = field(default_factory=list)
-    structure_failed: int = 0
     fingerprints_new: int = 0
     fingerprints_failed: int = 0
     duplicate_groups: list[list[str]] = field(default_factory=list)  # Pfade wie in der DB
     adopted_tracks: list[tuple[str, str]] = field(default_factory=list)  # [(inbox_path, archive_path), ...]
+    # Neue Felder immer hinten anhängen: eine positionsweise Konstruktion würde sonst
+    # stillschweigend andere Werte bekommen.
+    structure_failed: int = 0
 
 
 # ================================================================= Tag-Inspektion
