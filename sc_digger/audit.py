@@ -73,6 +73,8 @@ class AuditResult:
     loudness_range_lu: float | None = None
     breakdown_ratio: float | None = None
     cached: bool = False
+    # Regel 7: eine gescheiterte Strukturanalyse darf nicht als „nichts gefunden“ durchgehen.
+    structure_error: str | None = None
 
 
 @dataclass
@@ -86,6 +88,7 @@ class AuditSummary:
     corrupt: int = 0
     duration_sec: float = 0.0
     results: list[AuditResult] = field(default_factory=list)
+    structure_failed: int = 0
     fingerprints_new: int = 0
     fingerprints_failed: int = 0
     duplicate_groups: list[list[str]] = field(default_factory=list)  # Pfade wie in der DB
@@ -359,6 +362,7 @@ def audit_file(
 
     # 3b. Strukturanalyse rein lesend (kein Schreiben von ID3-Tags, Goldene Regel 4)
     breakdown_ratio: float | None = None
+    structure_error: str | None = None
     if analyze_structure:
         try:
             first_kick_s = find_first_kick(path)
@@ -368,7 +372,11 @@ def audit_file(
             log.debug("Struktur %s: erster Kick %s s, Drop %s s, Breakdown-Anteil %s",
                       path.name, first_kick_s, drop_s, breakdown_ratio)
         except Exception as e:
-            log.warning("Strukturanalyse fehlgeschlagen für %s: %s", path.name, e)
+            # Regel 7: der Track landet trotzdem in der DB, aber ohne breakdown_ratio (None).
+            # Ohne diesen Vermerk wäre „Analyse gescheitert“ später nicht von „kein Breakdown
+            # erkannt“ zu unterscheiden — die Zahl fehlt dann stillschweigend.
+            structure_error = f"{type(e).__name__}: {e}"
+            log.warning("Strukturanalyse fehlgeschlagen für %s: %s", path.name, e, exc_info=True)
 
     # 4. Speichern in TrackDB
     rec = TrackRecord(
@@ -413,6 +421,7 @@ def audit_file(
         loudness_range_lu=report.get("loudness_range_lu"),
         breakdown_ratio=breakdown_ratio,
         cached=False,
+        structure_error=structure_error,
     )
 
 
@@ -459,6 +468,8 @@ def audit_collection(
             summary.cached += 1
         else:
             summary.scanned += 1
+        if res.structure_error is not None:
+            summary.structure_failed += 1
 
         st = res.status.value if hasattr(res.status, "value") else str(res.status)
         if st == QualityStatus.OK.value:
@@ -513,6 +524,15 @@ def generate_html_report(summary: AuditSummary, target_dir: str | Path) -> str:
                 <td>{lufs_str} / {tp_str}</td>
                 <td><small>{html.escape(r.reason or "")}</small></td>
             </tr>"""
+        )
+
+    # Regel 7: gescheiterte Strukturanalysen stehen oben im Report, nicht nur im Log.
+    warnung_html = ""
+    if summary.structure_failed:
+        warnung_html = (
+            '<p class="warnung">⚠️ Strukturanalyse bei '
+            f"{summary.structure_failed} Track(s) fehlgeschlagen — Breakdown-Anteil fehlt, "
+            "Details im Log</p>"
         )
 
     return f"""<!DOCTYPE html>
@@ -594,6 +614,13 @@ def generate_html_report(summary: AuditSummary, target_dir: str | Path) -> str:
   .badge-fake {{ background: rgba(239, 68, 68, 0.15); color: var(--fake); }}
   .badge-clipped {{ background: rgba(245, 158, 11, 0.15); color: var(--clipped); }}
   .badge-corrupt {{ background: rgba(236, 72, 153, 0.15); color: var(--corrupt); }}
+  .warnung {{
+    background: rgba(245, 158, 11, 0.12);
+    border-left: 3px solid var(--clipped);
+    padding: 0.5rem 0.75rem;
+    border-radius: 4px;
+    font-size: 0.85rem;
+  }}
   .tag-cached {{
     font-size: 0.65rem;
     background: rgba(59, 130, 246, 0.15);
@@ -607,6 +634,7 @@ def generate_html_report(summary: AuditSummary, target_dir: str | Path) -> str:
 <div class="container">
   <h1>🎧 sc-digger Library Audit Report</h1>
   <p class="subtitle">Pfad: <code>{html.escape(folder_str)}</code> | Dauer: {summary.duration_sec:.1f} s</p>
+  {warnung_html}
 
   <div class="grid">
     <div class="stat-card">
@@ -1122,6 +1150,8 @@ def run_audit(
     print(f"⚠️  Brickwall/Clip: {summary.clipped}")
     print(f"❌ Defekt/Corrupt: {summary.corrupt}")
     print(f"⚡ Aus Cache:      {summary.cached} ({summary.scanned} neu analysiert)")
+    if summary.structure_failed:
+        print(f"⚠️  Struktur fehlt: {summary.structure_failed} (Analyse fehlgeschlagen, siehe Log)")
     print(f"🎵 Fingerprints:   {summary.fingerprints_new} neu ({summary.fingerprints_failed} fehlgeschlagen)")
     print(f"⏱️  Dauer:          {summary.duration_sec:.1f} s")
     print("=" * 60)

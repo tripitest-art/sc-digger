@@ -36,6 +36,22 @@ HEARTBEAT_INTERVAL_SECONDS = 30.0
 _FINISH_STATUSES = ("completed", "failed")
 
 
+def _hinweis_aus_antwort(response: Any) -> str | None:
+    """Liest das Feld ``warning`` aus der Antwort auf ``/complete``, ohne je zu werfen.
+
+    Der Server meldet damit „Ergebnis angenommen, aber nicht übernommen“ (Regel 7). Alles,
+    was nicht sauber JSON mit einem String ist, gilt als „kein Hinweis“.
+    """
+    try:
+        daten = response.json()
+    except Exception:  # noqa: BLE001 – kaputte Antwort soll das Melden nicht kippen
+        return None
+    if not isinstance(daten, dict):
+        return None
+    hinweis = daten.get("warning")
+    return hinweis if isinstance(hinweis, str) and hinweis.strip() else None
+
+
 def _default_worker_id() -> str:
     """Kennung aus Hostname und PID – nur für Anmeldung und Logzeilen, kein Geheimnis."""
     return f"{socket.gethostname()}-{os.getpid()}"
@@ -129,7 +145,15 @@ class JobWorkerClient:
                 f"/api/jobs/{int(job_id)}/complete",
                 {"status": status, "result": result, "error": error},
             )
-            return response.status_code == 200
+            if response.status_code == 200:
+                # Regel 7: Der Server kann das Ergebnis angenommen und trotzdem nicht übernommen
+                # haben (z. B. unbrauchbares Embedding). Der Hinweis gehört ins Log der
+                # Workstation, sonst fällt der fehlende Vektor nur auf dem Server auf.
+                hinweis = _hinweis_aus_antwort(response)
+                if hinweis:
+                    log.warning("Job %s: %s", job_id, hinweis)
+                return True
+            return False
         except Exception as exc:  # noqa: BLE001 – Netzfehler dürfen den Lauf nicht beenden
             log.warning("Ergebnis für Job %s konnte nicht gemeldet werden: %s", job_id, exc)
             return False

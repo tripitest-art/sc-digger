@@ -114,6 +114,19 @@ def _parse_created_at(raw: str | None) -> datetime | None:
     return dt
 
 
+def _neuer_als(raw_created_at: str | None, since: datetime) -> bool | None:
+    """Ordnet einen Track relativ zum Zeitfenster ein.
+
+    True = neu genug, False = zu alt, None = ``created_at`` nicht lesbar. Die Unterscheidung
+    ist der Punkt: „zu alt“ ist normal, „nicht lesbar“ heißt, dass ein Track ungeprüft
+    herausfällt — das darf nicht wie ein gewöhnlicher Alterstreffer aussehen (Regel 7).
+    """
+    created = _parse_created_at(raw_created_at)
+    if created is None:
+        return None
+    return created >= since
+
+
 class SoundCloudClient:
     def __init__(self, request_delay: float = 0.6):
         self.s = requests.Session()
@@ -315,14 +328,23 @@ class SoundCloudClient:
             "sort": "recent",
         }
         out: list[Track] = []
+        unlesbar: list[str] = []
         for raw in self._paginate("/search/tracks", params, limit):
             t = self._to_track(raw)
             if not t:
                 continue
-            created = _parse_created_at(t.created_at)
-            if created is None or created < since:
+            aktuell = _neuer_als(t.created_at, since)
+            if aktuell is None:
+                unlesbar.append(t.created_at)
+                continue
+            if not aktuell:
                 continue
             out.append(t)
+        if unlesbar:
+            log.warning(
+                "Tag %r: %d Track(s) ohne lesbares created_at verworfen (Beispiel: %r)",
+                tag, len(unlesbar), unlesbar[0],
+            )
         log.info("Tag %r: %d Tracks", tag, len(out))
         return out
 
@@ -334,14 +356,23 @@ class SoundCloudClient:
             return []
         since = datetime.now(timezone.utc) - timedelta(days=max_age_days)
         out: list[Track] = []
+        unlesbar: list[str] = []
         for raw in self._paginate(f"/users/{uid}/tracks", {}, limit):
             t = self._to_track(raw)
             if not t:
                 continue
-            created = _parse_created_at(t.created_at)
-            if created is None or created < since:
+            aktuell = _neuer_als(t.created_at, since)
+            if aktuell is None:
+                unlesbar.append(t.created_at)
+                continue
+            if not aktuell:
                 continue
             out.append(t)
+        if unlesbar:
+            log.warning(
+                "Profil %s: %d Track(s) ohne lesbares created_at verworfen (Beispiel: %r)",
+                profile_url, len(unlesbar), unlesbar[0],
+            )
         return out
 
     # ---------- Playlists ----------

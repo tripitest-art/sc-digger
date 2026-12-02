@@ -5,6 +5,7 @@ import json
 import logging
 import sqlite3
 from contextlib import closing
+from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -115,15 +116,27 @@ async def api_jobs_complete(request: Request, job_id: int):
         inbox_dir=(cfg.raw.get("download") or {}).get("inbox_dir"),
     )
     if done:
+        # Regel 7 („nicht still scheitern“): Der Worker meldet den Job als fertig, das Ergebnis
+        # kam an — ob es übernommen wurde, ist eine zweite Frage. Ein Fehler dabei darf weder im
+        # Log noch in der Antwort verschwinden, sonst fehlt dem Geschmacksmodell stillschweigend
+        # ein Vektor und niemand merkt es.
+        embedding_applied: bool | None = None
         if status == "completed":
             try:
                 with TrackDB(cfg["state"]["track_db_path"]) as db:
                     job = db.get_job_by_id(job_id)
                     if job is not None and (job.job_type == JobType.EMBEDDING or job.job_type == "embedding"):
-                        apply_embedding_result(db, job_id, result or {})
-            except Exception as exc:
-                log.warning("apply_embedding_result für Job %s fehlgeschlagen: %s", job_id, exc)
-        return JSONResponse({"ok": True})
+                        embedding_applied = apply_embedding_result(db, job_id, result or {})
+            except Exception:
+                log.exception("apply_embedding_result für Job %s fehlgeschlagen", job_id)
+                embedding_applied = False
+        antwort: dict[str, Any] = {"ok": True}
+        if embedding_applied is not None:
+            antwort["embedding_applied"] = embedding_applied
+            if not embedding_applied:
+                antwort["warning"] = "Embedding-Ergebnis wurde nicht übernommen"
+                log.error("Job %s: Embedding-Ergebnis verworfen, Vektor fehlt in der Datenbank", job_id)
+        return JSONResponse(antwort)
     return JSONResponse({"ok": False, "error": "Job nicht gefunden"}, status_code=404)
 
 

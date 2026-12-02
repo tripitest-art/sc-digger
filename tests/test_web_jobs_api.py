@@ -223,7 +223,9 @@ def test_job_routes_content_type_pruefung(tmp_path: Path):
         auth=AUTH,
     )
     assert complete_ok.status_code == 200
-    assert complete_ok.json() == {"ok": True}
+    # Hier zählt nur die Content-Type-Prüfung; der Embedding-Job mit unbrauchbarem result
+    # meldet zusätzlich, dass sein Ergebnis nicht übernommen wurde (Regel 7).
+    assert complete_ok.json()["ok"] is True
 
 
 def test_job_routes_abweisung_fremder_origin(tmp_path: Path):
