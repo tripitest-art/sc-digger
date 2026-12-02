@@ -50,6 +50,7 @@ def test_active_filter_chips_alle_standard_labels():
         "breakdown_max": "Max. Breakdown %",
         "taste_min": "Min. Geschmack",
         "tag": "Tag",
+        "since": "seit",
     }
     assert FILTER_LABELS == expected_labels
 

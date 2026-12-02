@@ -56,6 +56,7 @@ FILTER_LABELS: dict[str, str] = {
     "breakdown_max": "Max. Breakdown %",
     "taste_min": "Min. Geschmack",
     "tag": "Tag",
+    "since": "seit",
 }
 
 
@@ -276,6 +277,7 @@ def tracks_page(request: Request):
         "breakdown_max": params.get("breakdown_max") or "",
         "taste_min": params.get("taste_min") or "",
         "tag": params.get("tag") or "",
+        "since": params.get("since") or "",
     }
     raw_limit = params.get("limit")
     limit_val = DEFAULT_LIMIT if raw_limit == "" else _query_int(raw_limit, DEFAULT_LIMIT)
@@ -297,6 +299,7 @@ def tracks_page(request: Request):
         adopted=_query_bool(filters["adopted"]),
         breakdown_ratio_max=_query_float(filters["breakdown_max"]),
         taste_min=_query_float(filters["taste_min"]),
+        since=filters["since"] or None,
         sort=sort,
         descending=descending,
         limit=page_size,

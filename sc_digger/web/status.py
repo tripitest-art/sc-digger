@@ -38,34 +38,6 @@ def change_badge(previous: int | float | None, current: int | float) -> dict[str
     return {"direction": "flat", "text": "● 0 %"}
 
 
-WEEKLY_CHART_LABELS = ("gescannt", "Inbox", "abgelehnt", "Likes", "Dislikes")
-
-
-def weekly_chart_bars(stats: DigestStats | None) -> list[dict[str, Any]]:
-    """Balken des Wochen-Digests als SVG-Koordinaten (Grundlinie y=96, max. 78 px hoch).
-
-    Dieselbe Reihenfolge und denselben Wertevorrat wie render_stats_chart; leer ohne Daten.
-    """
-    if stats is None:
-        return []
-    values = (stats.tracks_scanned, stats.tracks_inbox, stats.tracks_rejected,
-              stats.likes, stats.dislikes)
-    maximum = max(values, default=0)
-    if maximum <= 0:
-        return []
-    bars: list[dict[str, Any]] = []
-    for index, (label, value) in enumerate(zip(WEEKLY_CHART_LABELS, values)):
-        height = round(78 * value / maximum)
-        bars.append({
-            "label": label,
-            "value": value,
-            "x": 12 + index * 62,
-            "y": 96 - height,
-            "height": height,
-        })
-    return bars
-
-
 @dataclass
 class RunInfo:
     finished_at: str        # wie in der runs-Tabelle ("YYYY-MM-DD HH:MM:SS", UTC)

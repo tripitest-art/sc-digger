@@ -49,7 +49,6 @@ from ..models import Config
 from ..redact import redact
 from ..schedule import JOBS
 from ..schema import FIELDS, SECTION_DESCRIPTIONS, SECTION_TITLES, Problem, deep_merge, get_field
-from ..stats import weekly_digest_text
 from .common import (
     LOGIN_LOCKOUT_SECONDS,
     LOGIN_MAX_FAILURES,
@@ -102,7 +101,8 @@ from .ops import collect_ops
 from .routes import register as register_routes
 from .routes.mix import render_set_xml
 from .routes.tracks import FILTER_LABELS, active_filter_chips, match_url
-from .status import _read_active_alerts, change_badge, collect_status, weekly_chart_bars
+from .statistik import collect_verlauf
+from .status import _read_active_alerts, change_badge, collect_status
 from .tasks import action_labels, default_runners, read_task_state, start_task
 from .today import VISIT_COOKIE, collect_today, next_visit_state
 
@@ -291,19 +291,16 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
         else:
             tagesablauf = [{"job": job, "last_run": None} for job in JOBS]
 
-        hat_wochendaten = bool(snap.stats and any((
-            snap.stats.runs_total, snap.stats.tracks_scanned, snap.stats.tracks_inbox,
-            snap.stats.tracks_rejected, snap.stats.likes, snap.stats.dislikes, snap.stats.later,
-        )))
-        wochenueberblick = ""
-        if snap.stats is not None and hat_wochendaten:
-            wochenueberblick = weekly_digest_text(app.state.cfg, snap.stats)
-        woche_balken = weekly_chart_bars(snap.stats)
+        verlauf = collect_verlauf(
+            app.state.cfg["state"]["track_db_path"],
+            app.state.cfg["state"]["db_path"],
+            days=14,
+        )
         template = _env.get_template("status.html")
         response = HTMLResponse(template.render(
             snap=snap, overview=overview, editor_available=editor_available, ops=ops, today=today,
             maintenance=maintenance, tagesablauf=tagesablauf, tagesablauf_error=tagesablauf_error,
-            wochenueberblick=wochenueberblick, woche_balken=woche_balken,
+            verlauf=verlauf,
         ))
         response.set_cookie(VISIT_COOKIE, visit_value, max_age=400 * 86400, httponly=True,
                             samesite="lax", path="/")

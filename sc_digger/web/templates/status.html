@@ -178,26 +178,47 @@
     flex-wrap: wrap;
     gap: 0.6rem;
   }
-  .woche-text {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font-family: var(--font-mono);
-    font-size: 0.82rem;
-    line-height: 1.5;
-    color: var(--text-main);
-    margin: 0.7rem 0 0;
-  }
-  .woche-chart {
+  .verlauf-chart {
     width: 100%;
-    max-width: 520px;
+    max-width: 680px;
     height: auto;
-    margin-top: 0.8rem;
+    margin-top: 0.75rem;
+    display: block;
   }
-  .woche-achse { stroke: var(--border); stroke-width: 1; }
-  .woche-bar { fill: var(--accent-primary); }
-  .woche-wert, .woche-label { font-size: 10px; text-anchor: middle; }
-  .woche-wert { fill: var(--text-main); font-family: var(--font-mono); }
-  .woche-label { fill: var(--text-muted); }
+  .verlauf-achse { stroke: var(--border); stroke-width: 1; }
+  .verlauf-bar { fill: var(--accent-primary); opacity: 0.85; }
+  .verlauf-linie { fill: none; stroke: var(--accent-ok); stroke-width: 2; }
+  .verlauf-punkt { fill: var(--accent-ok); }
+  .verlauf-wert, .verlauf-label { font-size: 9px; text-anchor: middle; }
+  .verlauf-wert { fill: var(--text-main); font-family: var(--font-mono); }
+  .verlauf-label { fill: var(--text-muted); }
+  .verlauf-legende {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 0.55rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+  .verlauf-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    margin-right: 0.3rem;
+    vertical-align: middle;
+  }
+  .verlauf-dot-scan { background-color: var(--accent-primary); }
+  .verlauf-dot-inbox { background-color: var(--accent-ok); border-radius: 9999px; }
+  .verlauf-foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.85rem;
+  }
 </style>
 {% endblock %}
 
@@ -496,28 +517,58 @@
   </div>
 </div>
 
-<!-- Wochenüberblick: unveränderter Text des Telegram-Digests plus Balkendiagramm -->
-<div class="card mt-2" id="wochenueberblick">
+<!-- Verlauf der letzten 14 Tage mit Link auf die Statistik-Seite -->
+<div class="card mt-2" id="wochenverlauf">
   <div class="card-header">
-    <h2 class="card-title">Woche im Überblick</h2>
-    <span class="badge badge-info">Telegram-Digest</span>
+    <h2 class="card-title">Verlauf (14 Tage)</h2>
+    <span class="badge badge-info">Täglich</span>
   </div>
-  {% if wochenueberblick %}
-  <pre class="woche-text">{{ wochenueberblick }}</pre>
-  {% else %}
-  <p class="meta mt-09 mb-0">Noch keine Daten für den Wochenüberblick vorhanden.</p>
-  {% endif %}
-  {% if woche_balken %}
-  <svg class="woche-chart" viewBox="0 0 320 118" role="img"
-       aria-label="Balkendiagramm: gescannte Tracks, Inbox, abgelehnt, Likes, Dislikes">
-    <line class="woche-achse" x1="8" y1="96" x2="312" y2="96"></line>
-    {% for bar in woche_balken %}
-    <rect class="woche-bar" x="{{ bar.x }}" y="{{ bar.y }}" width="44" height="{{ bar.height }}" rx="3"></rect>
-    <text class="woche-wert" x="{{ bar.x + 22 }}" y="{{ bar.y - 5 }}">{{ bar.value }}</text>
-    <text class="woche-label" x="{{ bar.x + 22 }}" y="112">{{ bar.label }}</text>
+  {% if verlauf and (verlauf.maxima.gescannt > 0 or verlauf.maxima.inbox > 0) %}
+  {% set max_scan = verlauf.maxima.gescannt if verlauf.maxima.gescannt > 0 else 1 %}
+  {% set max_inbox = verlauf.maxima.inbox if verlauf.maxima.inbox > 0 else 1 %}
+  <svg class="verlauf-chart" viewBox="0 0 560 124" role="img"
+       aria-label="14-Tage-Verlauf: gescannte Tracks und neue Inbox-Downloads je Tag">
+    <line class="verlauf-achse" x1="10" y1="98" x2="550" y2="98"></line>
+    {% set ns = namespace(punkte=[]) %}
+    {% for b in verlauf.buckets %}
+      {% set x = 14 + loop.index0 * 38 %}
+      {% set cx = x + 13 %}
+      {% set raw_h = ((76 * b.gescannt) / max_scan) | round | int %}
+      {% set h = 2 if (b.gescannt > 0 and raw_h < 2) else raw_h %}
+      {% if b.gescannt > 0 %}
+      <rect class="verlauf-bar" x="{{ x }}" y="{{ 98 - h }}" width="26" height="{{ h }}" rx="3">
+        <title>{{ b.label }} ({{ b.bis }}): {{ b.gescannt }} gescannt, {{ b.inbox }} Inbox, {{ b.likes }} Likes</title>
+      </rect>
+      {% endif %}
+      {% set iy = 98 - (((76 * b.inbox) / max_inbox) | round | int) %}
+      {% set _ = ns.punkte.append(cx ~ "," ~ iy) %}
+      {% if loop.index0 % 2 == 0 or loop.last %}
+      <text class="verlauf-label" x="{{ cx }}" y="114">{{ b.label }}</text>
+      {% endif %}
     {% endfor %}
+    {% if verlauf.maxima.inbox > 0 %}
+    <polyline class="verlauf-linie" points="{{ ns.punkte | join(' ') }}"></polyline>
+    {% for b in verlauf.buckets %}
+      {% set cx = 14 + loop.index0 * 38 + 13 %}
+      {% set iy = 98 - (((76 * b.inbox) / max_inbox) | round | int) %}
+      <circle class="verlauf-punkt" cx="{{ cx }}" cy="{{ iy }}" r="3">
+        <title>{{ b.label }}: {{ b.inbox }} Inbox</title>
+      </circle>
+    {% endfor %}
+    {% endif %}
   </svg>
+  <div class="verlauf-legende">
+    <span><span class="verlauf-dot verlauf-dot-scan"></span>Gescannt: <strong class="mono">{{ verlauf.summen.gescannt }}</strong></span>
+    <span><span class="verlauf-dot verlauf-dot-inbox"></span>Inbox: <strong class="mono">{{ verlauf.summen.inbox }}</strong></span>
+    <span>Likes: <strong class="mono">{{ verlauf.summen.likes }}</strong></span>
+  </div>
+  {% else %}
+  <p class="meta mt-09 mb-0">Noch keine Daten für den 14-Tage-Verlauf vorhanden.</p>
   {% endif %}
+  <div class="verlauf-foot">
+    <span class="meta">Vollständige Auswertung, Verteilungen und Telegram-Digest auf der Statistik-Seite.</span>
+    <a href="/statistik" class="btn-page btn-sm">Statistik &amp; Verlauf öffnen &rarr;</a>
+  </div>
 </div>
 
 <!-- Tagesablauf -->

@@ -1,7 +1,9 @@
 """Routen für Smartlists, Statistik, Sammlungs-Audit und Glossar."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import (
@@ -12,11 +14,19 @@ from fastapi.responses import (
     Response,
 )
 
+from ...stats import calculate_stats, weekly_digest_text
 from ..audit_page import read_last_report
 from ..common import _env, mount_router, tasks_path
 from ..glossary import GLOSSAR, STATUS_BADGES
 from ..smartlist_page import collect_smartlists, smartlist_m3u8, tracks_for_smartlist
-from ..statistik import collect_statistics
+from ..statistik import (
+    BPM_BAENDER,
+    collect_laeufe,
+    collect_statistics,
+    collect_verlauf,
+    collect_verteilungen,
+)
+from ..status import change_badge
 from ..tasks import action_labels, read_task_state
 
 router = APIRouter()
@@ -58,6 +68,42 @@ def smartlist_m3u8_export(name: str, request: Request):
     return Response(content=content, media_type="audio/x-mpegurl")
 
 
+_BPM_LIMITS: dict[str, tuple[float | None, float | None]] = {
+    band: (lo, hi) for band, lo, hi in BPM_BAENDER
+}
+
+
+def _tracks_url(
+    seit: str,
+    *,
+    band: str | None = None,
+    key_camelot: str | None = None,
+    quality: str | None = None,
+    status: str | None = None,
+    q: str | None = None,
+    tag: str | None = None,
+) -> str:
+    """Baut einen Explorer-Link mit Zeitfenster `since` und optionalen Zusatzfiltern."""
+    query: dict[str, str] = {"since": seit}
+    if status:
+        query["status"] = status
+    if quality:
+        query["quality"] = quality
+    if key_camelot:
+        query["key_camelot"] = key_camelot
+    if band and band in _BPM_LIMITS:
+        lo, hi = _BPM_LIMITS[band]
+        if lo is not None:
+            query["bpm_min"] = f"{lo:g}"
+        if hi is not None:
+            query["bpm_max"] = f"{hi - 0.1:g}"
+    if q:
+        query["q"] = q
+    if tag:
+        query["tag"] = tag
+    return "/tracks?" + urlencode(query)
+
+
 @router.get("/statistik", response_class=HTMLResponse)
 def statistik_page(request: Request):
     raw_days = request.query_params.get("days")
@@ -68,17 +114,87 @@ def statistik_page(request: Request):
             days = int(raw_days)
         except (ValueError, TypeError):
             days = -1
+
+    resolution = request.query_params.get("resolution") or "tag"
+    if resolution not in ("tag", "woche"):
+        resolution = "tag"
+    sort_by = request.query_params.get("sort") or "tracks"
+    if sort_by not in ("tracks", "name"):
+        sort_by = "tracks"
+    sort_dir = request.query_params.get("dir") or "desc"
+    if sort_dir not in ("asc", "desc"):
+        sort_dir = "desc"
+
+    cfg = request.app.state.cfg
+    track_db_path = cfg["state"]["track_db_path"]
+    state_db_path = cfg["state"]["db_path"]
     try:
-        track_db_path = request.app.state.cfg["state"]["track_db_path"]
-        state_db_path = request.app.state.cfg["state"]["db_path"]
         daten = collect_statistics(track_db_path, state_db_path, days=days)
     except ValueError:
         return PlainTextResponse(
             "Zeitfenster muss zwischen 1 und 365 Tagen liegen.",
             status_code=400,
         )
+
+    jetzt = datetime.now()
+    verlauf = collect_verlauf(
+        track_db_path, state_db_path, days=days, resolution=resolution, jetzt=jetzt,
+    )
+    verteilungen = collect_verteilungen(track_db_path, days=days, jetzt=jetzt)
+    laeufe = collect_laeufe(state_db_path, days=days, jetzt=jetzt)
+
+    # Zeitfenster-Startdatum für alle Links in den Track-Explorer (?since=JJJJ-MM-TT)
+    seit = (jetzt - timedelta(days=days)).date().isoformat()
+
+    artists = [
+        {"name": artist, "tracks": count}
+        for artist, count in daten["funnel"]["top_artists"]
+    ]
+    if sort_by == "name":
+        artists.sort(
+            key=lambda item: (item["name"] or "").casefold(),
+            reverse=(sort_dir == "desc"),
+        )
+    elif sort_dir == "asc":
+        artists.sort(key=lambda item: (item["tracks"], (item["name"] or "").casefold()))
+    else:
+        artists.sort(key=lambda item: (-item["tracks"], (item["name"] or "").casefold()))
+
+    # Digest-Text nur laden, wenn beide Dateien vorhanden sind (weekly_digest_text öffnet sonst
+    # TrackDB schreibend und legt fehlende Datenbanken an).
+    digest_text = ""
+    track_p = Path(track_db_path)
+    state_p = Path(state_db_path)
+    if track_p.is_file() and state_p.is_file():
+        stats = calculate_stats(track_p, state_p, days=days)
+        hat_wochendaten = any((
+            stats.runs_total, stats.tracks_scanned, stats.tracks_inbox,
+            stats.tracks_rejected, stats.likes, stats.dislikes, stats.later,
+        ))
+        if hat_wochendaten:
+            digest_text = weekly_digest_text(cfg, stats)
+
+    badges = {
+        "gescannt": change_badge(verlauf["vorperiode"]["gescannt"], verlauf["summen"]["gescannt"]),
+        "inbox": change_badge(verlauf["vorperiode"]["inbox"], verlauf["summen"]["inbox"]),
+        "likes": change_badge(verlauf["vorperiode"]["likes"], verlauf["summen"]["likes"]),
+    }
+
     template = _env.get_template("statistik.html")
-    return HTMLResponse(template.render(daten=daten))
+    return HTMLResponse(template.render(
+        daten=daten,
+        verlauf=verlauf,
+        verteilungen=verteilungen,
+        laeufe=laeufe,
+        artists=artists,
+        digest_text=digest_text,
+        resolution=resolution,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        seit=seit,
+        badges=badges,
+        tracks_url=_tracks_url,
+    ))
 
 
 @router.get("/api/statistik")
