@@ -244,6 +244,28 @@ def test_complete_job_returns_false_on_server_error_and_connection_error():
     assert failing.complete_job(9, "completed") is False
 
 
+def test_complete_job_loggt_hinweis_des_servers(caplog):
+    """„Angenommen, aber nicht übernommen“ landet im Log der Workstation (Regel 7)."""
+    session = FakeSession(FakeResponse(200, {"ok": True, "embedding_applied": False,
+                                            "warning": "Embedding-Ergebnis wurde nicht übernommen"}))
+    client = make_client(session)
+
+    with caplog.at_level("WARNING", logger="sc_digger.worker"):
+        assert client.complete_job(9, "completed", result={"dims": 512}) is True
+
+    assert any("nicht übernommen" in r.getMessage() for r in caplog.records)
+
+
+def test_complete_job_vertraegt_antwort_ohne_json():
+    """Kaputte Antwort darf das Melden nicht kippen."""
+    class KaputteAntwort(FakeResponse):
+        def json(self):
+            raise ValueError("kein JSON")
+
+    client = make_client(FakeSession(KaputteAntwort(200)))
+    assert client.complete_job(9, "completed") is True
+
+
 # --- execute_job -----------------------------------------------------------------
 
 

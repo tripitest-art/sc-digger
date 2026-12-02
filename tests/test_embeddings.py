@@ -118,7 +118,11 @@ def test_api_jobs_complete_hook_saves_embedding(tmp_path: Path):
         auth=AUTH,
     )
     assert complete.status_code == 200
-    assert complete.json() == {"ok": True}
+    antwort = complete.json()
+    assert antwort["ok"] is True
+    # Regel 7: die Route meldet, ob das Ergebnis wirklich übernommen wurde (PR #800).
+    assert antwort["embedding_applied"] is True
+    assert "warning" not in antwort
 
     # Überprüfe Speicherung in der DB
     with TrackDB(tmp_path / "tracks.sqlite") as db:
