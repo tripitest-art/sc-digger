@@ -404,11 +404,11 @@
         <tbody>
           {% for e in laeufe %}
           <tr>
-            <td class="mono"><strong>{{ e.mode }}</strong></td>
-            <td class="mono">{{ e.laeufe }}</td>
-            <td class="mono">{{ e.ok }}</td>
-            <td class="mono {% if e.quote >= 1.0 %}ok{% else %}warn{% endif %}">{{ (e.quote * 100) | round(1) }} %</td>
-            <td class="meta">{{ e.letzter_fehler or "–" }}</td>
+            <td class="mono" data-label="Modus"><strong>{{ e.mode }}</strong></td>
+            <td class="mono" data-label="Läufe">{{ e.laeufe }}</td>
+            <td class="mono" data-label="OK">{{ e.ok }}</td>
+            <td class="mono {% if e.quote >= 1.0 %}ok{% else %}warn{% endif %}" data-label="Quote">{{ (e.quote * 100) | round(1) }} %</td>
+            <td class="meta" data-label="Letzter Fehler">{{ e.letzter_fehler or "–" }}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -491,12 +491,12 @@
         {% for zeile in verteilungen.raster.zeilen %}
         {% set z_idx = loop.index0 %}
         <tr>
-          <td class="stat-raster-band">
+          <td class="stat-raster-band" data-label="BPM / Key">
             <a href="{{ tracks_url(seit, band=zeile) }}" class="stat-num-link">{{ zeile }}</a>
           </td>
           {% for spalte in verteilungen.raster.spalten %}
           {% set wert = verteilungen.raster.werte[z_idx][loop.index0] %}
-          <td>
+          <td data-label="{{ spalte }}">
             <a href="{{ tracks_url(seit, band=zeile, key_camelot=spalte) }}"
                class="stat-raster-cell {% if wert > 0 %}stat-raster-hit{% else %}stat-raster-leer{% endif %}">{{ wert }}</a>
           </td>
@@ -553,9 +553,9 @@
         <tbody>
           {% for f in verteilungen.formate %}
           <tr>
-            <td class="mono"><strong>{{ f.format }}</strong></td>
-            <td class="mono"><a href="{{ tracks_url(seit) }}" class="stat-num-link">{{ f.anzahl }}</a></td>
-            <td class="mono meta">{% if f.bitrate is not none %}{{ f.bitrate }} kbps{% else %}–{% endif %}</td>
+            <td class="mono" data-label="Format"><strong>{{ f.format }}</strong></td>
+            <td class="mono" data-label="Tracks"><a href="{{ tracks_url(seit) }}" class="stat-num-link">{{ f.anzahl }}</a></td>
+            <td class="mono meta" data-label="Max. Bitrate">{% if f.bitrate is not none %}{{ f.bitrate }} kbps{% else %}–{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -593,13 +593,13 @@
         <tbody>
           {% if not artists %}
           <tr class="table-empty">
-            <td colspan="2" class="meta">Keine Inbox-Tracks im Zeitraum.</td>
+            <td colspan="2" class="meta" data-label="">Keine Inbox-Tracks im Zeitraum.</td>
           </tr>
           {% else %}
           {% for a in artists %}
           <tr>
-            <td><a href="{{ tracks_url(seit, status='inbox', q=a.name) }}" class="stat-num-link"><strong>{{ a.name }}</strong></a></td>
-            <td class="mono"><a href="{{ tracks_url(seit, status='inbox', q=a.name) }}" class="stat-num-link">{{ a.tracks }}</a></td>
+            <td data-label="Artist"><a href="{{ tracks_url(seit, status='inbox', q=a.name) }}" class="stat-num-link"><strong>{{ a.name }}</strong></a></td>
+            <td class="mono" data-label="Tracks"><a href="{{ tracks_url(seit, status='inbox', q=a.name) }}" class="stat-num-link">{{ a.tracks }}</a></td>
           </tr>
           {% endfor %}
           {% endif %}
@@ -631,9 +631,9 @@
         <tbody>
           {% for a in daten.trends.artists %}
           <tr>
-            <td><a href="{{ tracks_url(seit, q=a.name) }}" class="stat-num-link"><strong>{{ a.name }}</strong></a></td>
-            <td class="mono ok">+{{ (a.growth_rate * 100) | round(1) }} %</td>
-            <td class="mono">+{{ a.delta }} Likes</td>
+            <td data-label="Artist"><a href="{{ tracks_url(seit, q=a.name) }}" class="stat-num-link"><strong>{{ a.name }}</strong></a></td>
+            <td class="mono ok" data-label="Wachstum">+{{ (a.growth_rate * 100) | round(1) }} %</td>
+            <td class="mono" data-label="Zuwachs">+{{ a.delta }} Likes</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -662,13 +662,13 @@
         <tbody>
           {% for t in daten.trends.tracks %}
           <tr>
-            <td>
+            <td data-label="Track">
               <a href="{{ tracks_url(seit, q=t.title) }}" class="stat-num-link">
                 <strong>{{ t.artist }}</strong> &ndash; {{ t.title }}
               </a>
             </td>
-            <td class="mono ok">+{{ (t.growth_rate * 100) | round(1) }} %</td>
-            <td class="mono">+{{ t.delta_likes }} Likes</td>
+            <td class="mono ok" data-label="Wachstum">+{{ (t.growth_rate * 100) | round(1) }} %</td>
+            <td class="mono" data-label="Zuwachs">+{{ t.delta_likes }} Likes</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -697,9 +697,9 @@
         <tbody>
           {% for tag in daten.trends.tags %}
           <tr>
-            <td><a href="{{ tracks_url(seit, tag=tag.tag) }}" class="stat-num-link"><code>{{ tag.tag }}</code></a></td>
-            <td class="mono ok">+{{ (tag.growth_rate * 100) | round(1) }} %</td>
-            <td class="mono">+{{ tag.delta }} Engagement</td>
+            <td data-label="Tag"><a href="{{ tracks_url(seit, tag=tag.tag) }}" class="stat-num-link"><code>{{ tag.tag }}</code></a></td>
+            <td class="mono ok" data-label="Wachstum">+{{ (tag.growth_rate * 100) | round(1) }} %</td>
+            <td class="mono" data-label="Zuwachs">+{{ tag.delta }} Engagement</td>
           </tr>
           {% endfor %}
         </tbody>
