@@ -126,7 +126,11 @@ async def api_jobs_complete(request: Request, job_id: int):
                 with TrackDB(cfg["state"]["track_db_path"]) as db:
                     job = db.get_job_by_id(job_id)
                     if job is not None and (job.job_type == JobType.EMBEDDING or job.job_type == "embedding"):
-                        embedding_applied = apply_embedding_result(db, job_id, result or {})
+                        ergebnis = apply_embedding_result(db, job_id, result or {})
+                        # Nur striktes True heißt „übernommen“. Liefert die Funktion None oder
+                        # etwas anderes, gilt das als Fehlschlag: im Zweifel laut sein, sonst
+                        # fehlt der Vektor wieder stillschweigend (Regel 7).
+                        embedding_applied = ergebnis is True
             except Exception:
                 log.exception("apply_embedding_result für Job %s fehlgeschlagen", job_id)
                 embedding_applied = False

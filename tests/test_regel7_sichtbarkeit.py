@@ -95,6 +95,25 @@ def test_complete_loggt_ausnahme_mit_stacktrace(tmp_path: Path, caplog: pytest.L
     assert fehler[0].exc_info is not None, "Stacktrace darf nicht verloren gehen"
 
 
+def test_complete_behandelt_none_rueckgabe_als_fehlschlag(tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    """Liefert `apply_embedding_result` etwas anderes als True, gilt das als nicht übernommen."""
+    job_id = _embedding_job(tmp_path)
+    client = TestClient(create_app(make_cfg(tmp_path), password=PASSWORD))
+
+    with patch("sc_digger.web.routes.jobs.apply_embedding_result", return_value=None), \
+         caplog.at_level(logging.ERROR, logger="sc_digger.web.routes.jobs"):
+        r = client.post(
+            f"/api/jobs/{job_id}/complete",
+            json={"status": "completed", "result": {"model": "m", "vector": [0.1]}},
+            auth=AUTH,
+        )
+
+    assert r.status_code == 200
+    assert r.json()["embedding_applied"] is False
+    assert "warning" in r.json()
+    assert any(e.levelno == logging.ERROR for e in caplog.records)
+
+
 def test_complete_ohne_embedding_job_bleibt_schlank(tmp_path: Path):
     """Nicht-Embedding-Jobs antworten wie bisher, ohne Zusatzfelder."""
     with TrackDB(tmp_path / "tracks.sqlite") as db:
