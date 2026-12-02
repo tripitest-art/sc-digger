@@ -7,7 +7,8 @@
   .stat-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; }
   .stat-window { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 1rem; }
   .stat-window-lbl { margin-right: 0.25rem; }
-  .stat-custom-form { display: inline-flex; align-items: center; gap: 0.35rem; margin-left: 0.5rem; }
+  .stat-sep { width: 1px; height: 1.25rem; background: var(--border); margin: 0 0.25rem; }
+  .stat-custom-form { display: inline-flex; align-items: center; gap: 0.35rem; margin-left: 0.25rem; }
   .stat-custom-input {
     width: 70px;
     padding: 0.25rem 0.4rem;
@@ -20,6 +21,169 @@
   }
   .stat-grid-spaced { margin-top: 1.25rem; }
   .stat-subhead { font-size: 0.95rem; margin: 1.25rem 0 0.5rem; }
+  .stat-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 0.75rem;
+    margin-top: 1.25rem;
+  }
+  .stat-kpi {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    padding: 0.85rem 1rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.15s ease;
+  }
+  .stat-kpi:hover { border-color: var(--accent-primary); }
+  .stat-kpi-val { font-family: var(--font-mono); font-size: 1.35rem; font-weight: 700; color: var(--text-main); }
+  .stat-kpi-meta { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; }
+  .stat-verlauf {
+    width: 100%;
+    height: auto;
+    display: block;
+    margin-top: 0.75rem;
+  }
+  .stat-verlauf-achse { stroke: var(--border); stroke-width: 1; }
+  .stat-verlauf-grid { stroke: var(--border-subtle); stroke-width: 1; stroke-dasharray: 3 3; }
+  .stat-verlauf-bar { fill: var(--accent-primary); opacity: 0.82; }
+  .stat-verlauf-linie { fill: none; stroke: var(--accent-ok); stroke-width: 2; }
+  .stat-verlauf-punkt { fill: var(--accent-ok); }
+  .stat-verlauf-lbl { font-size: 9px; fill: var(--text-muted); text-anchor: middle; }
+  .stat-verlauf-axis-l { font-size: 9px; fill: var(--accent-primary); font-family: var(--font-mono); text-anchor: end; }
+  .stat-verlauf-axis-r { font-size: 9px; fill: var(--accent-ok); font-family: var(--font-mono); text-anchor: start; }
+  .stat-legende {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 0.5rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+  .stat-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    margin-right: 0.3rem;
+    vertical-align: middle;
+  }
+  .stat-dot-scan { background: var(--accent-primary); }
+  .stat-dot-inbox { background: var(--accent-ok); border-radius: 9999px; }
+  .stat-bar-list {
+    list-style: none;
+    padding: 0;
+    margin: 0.5rem 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .stat-bar-row {
+    display: grid;
+    grid-template-columns: 7.5rem 1fr 3.5rem;
+    align-items: center;
+    gap: 0.65rem;
+    text-decoration: none;
+    color: inherit;
+    padding: 0.3rem 0.45rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-card-subtle);
+    border: 1px solid var(--border);
+  }
+  .stat-bar-row:hover { border-color: var(--accent-primary); }
+  .stat-bar-track {
+    height: 8px;
+    background: var(--bg-input);
+    border-radius: 9999px;
+    overflow: hidden;
+  }
+  .stat-bar-fill {
+    height: 100%;
+    background: var(--accent-primary);
+    border-radius: 9999px;
+  }
+  .stat-bar-fill-ok { background: var(--accent-ok); }
+  .stat-bar-fill-warn { background: var(--accent-warn); }
+  .stat-bar-num {
+    font-family: var(--font-mono);
+    font-size: 0.84rem;
+    text-align: right;
+    color: var(--text-main);
+  }
+  .stat-raster-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 4px;
+    margin-top: 0.5rem;
+  }
+  .stat-raster-table th {
+    font-size: 0.78rem;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    text-align: center;
+    padding: 0.25rem 0.35rem;
+  }
+  .stat-raster-band {
+    font-size: 0.78rem;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    white-space: nowrap;
+    padding-right: 0.4rem;
+  }
+  .stat-raster-cell {
+    display: block;
+    text-align: center;
+    padding: 0.35rem 0.25rem;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    text-decoration: none;
+    border: 1px solid var(--border);
+  }
+  .stat-raster-leer {
+    background: var(--bg-input);
+    color: var(--text-dim);
+  }
+  .stat-raster-hit {
+    background: var(--accent-primary-bg);
+    border-color: rgba(59, 130, 246, 0.4);
+    color: var(--text-main);
+    font-weight: 600;
+  }
+  .stat-raster-cell:hover { border-color: var(--accent-primary); }
+  .stat-num-link {
+    color: inherit;
+    text-decoration: none;
+    border-bottom: 1px dashed var(--border);
+  }
+  .stat-num-link:hover { color: var(--accent-primary); border-bottom-color: var(--accent-primary); }
+  .stat-sort-link {
+    color: inherit;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .stat-sort-link:hover { color: var(--accent-primary); }
+  .stat-digest-summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-main);
+    user-select: none;
+  }
+  .woche-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: var(--text-main);
+    margin: 0.85rem 0 0;
+  }
 </style>
 {% endblock %}
 
@@ -27,9 +191,9 @@
 <div class="card">
   <div class="stat-head">
     <div>
-      <h1 class="m-0">📊 Statistik &amp; Trend-Radar ({{ daten.days }} Tage)</h1>
+      <h1 class="m-0">📊 Statistik &amp; Verlauf ({{ daten.days }} Tage)</h1>
       <p class="meta mt-1 mb-0">
-        Pipeline-Funnel und Engagement-Trends über {{ daten.days }} Tage
+        Verlauf, Pipeline-Funnel, Verteilungen, Läufe je Modus und Trend-Radar (seit {{ seit }})
       </p>
     </div>
     <div class="flex-wrap-gap">
@@ -39,16 +203,129 @@
 
   <div class="stat-window">
     <span class="meta stat-window-lbl">Zeitfenster:</span>
-    <a href="/statistik?days=7" class="btn-page {% if daten.days == 7 %}active{% endif %}">7 Tage</a>
-    <a href="/statistik?days=14" class="btn-page {% if daten.days == 14 %}active{% endif %}">14 Tage</a>
-    <a href="/statistik?days=30" class="btn-page {% if daten.days == 30 %}active{% endif %}">30 Tage</a>
-    <a href="/statistik?days=90" class="btn-page {% if daten.days == 90 %}active{% endif %}">90 Tage</a>
-    <a href="/statistik?days=365" class="btn-page {% if daten.days == 365 %}active{% endif %}">365 Tage</a>
+    {% for d in (7, 14, 30, 90, 365) %}
+    <a href="/statistik?days={{ d }}&amp;resolution={{ resolution }}&amp;sort={{ sort_by }}&amp;dir={{ sort_dir }}"
+       class="btn-page {% if daten.days == d %}active{% endif %}">{{ d }} Tage</a>
+    {% endfor %}
     <form method="get" action="/statistik" class="stat-custom-form">
+      <input type="hidden" name="resolution" value="{{ resolution }}">
+      <input type="hidden" name="sort" value="{{ sort_by }}">
+      <input type="hidden" name="dir" value="{{ sort_dir }}">
       <label for="custom-days" class="meta btn-sm">Eigene Tage:</label>
       <input type="number" id="custom-days" name="days" min="1" max="365" value="{{ daten.days }}" class="stat-custom-input">
       <button type="submit" class="btn-page btn-sm">Anwenden</button>
     </form>
+    <span class="stat-sep" aria-hidden="true"></span>
+    <span class="meta stat-window-lbl">Auflösung:</span>
+    <a href="/statistik?days={{ daten.days }}&amp;resolution=tag&amp;sort={{ sort_by }}&amp;dir={{ sort_dir }}"
+       class="btn-page btn-sm {% if resolution == 'tag' %}active{% endif %}">Tag</a>
+    <a href="/statistik?days={{ daten.days }}&amp;resolution=woche&amp;sort={{ sort_by }}&amp;dir={{ sort_dir }}"
+       class="btn-page btn-sm {% if resolution == 'woche' %}active{% endif %}">Woche</a>
+  </div>
+</div>
+
+<!-- Kennzahlen-Kacheln mit Vorperioden-Vergleich und Explorer-Links -->
+<div class="stat-kpi-grid">
+  <a href="{{ tracks_url(seit) }}" class="stat-kpi">
+    <span class="meta">Gescannte Tracks</span>
+    <div class="stat-kpi-meta">
+      <span class="stat-kpi-val">{{ verlauf.summen.gescannt }}</span>
+      {% set b = badges.gescannt %}
+      {% set bc = {"up": "change-up", "down": "change-down", "flat": "change-flat", "none": "change-none"}[b.direction] %}
+      <span class="change-badge {{ bc }}" title="Vorperiode: {{ verlauf.vorperiode.gescannt }}">{{ b.text }}</span>
+    </div>
+  </a>
+  <a href="{{ tracks_url(seit, status='inbox') }}" class="stat-kpi">
+    <span class="meta">Neue Inbox-Downloads</span>
+    <div class="stat-kpi-meta">
+      <span class="stat-kpi-val ok">{{ verlauf.summen.inbox }}</span>
+      {% set b = badges.inbox %}
+      {% set bc = {"up": "change-up", "down": "change-down", "flat": "change-flat", "none": "change-none"}[b.direction] %}
+      <span class="change-badge {{ bc }}" title="Vorperiode: {{ verlauf.vorperiode.inbox }}">{{ b.text }}</span>
+    </div>
+  </a>
+  <a href="{{ tracks_url(seit, status='rejected') }}" class="stat-kpi">
+    <span class="meta">In Quarantäne</span>
+    <div class="stat-kpi-meta">
+      <span class="stat-kpi-val warn">{{ daten.funnel.tracks_rejected }}</span>
+    </div>
+  </a>
+  <a href="/digest" class="stat-kpi">
+    <span class="meta">Likes im Fenster</span>
+    <div class="stat-kpi-meta">
+      <span class="stat-kpi-val">{{ verlauf.summen.likes }}</span>
+      {% set b = badges.likes %}
+      {% set bc = {"up": "change-up", "down": "change-down", "flat": "change-flat", "none": "change-none"}[b.direction] %}
+      <span class="change-badge {{ bc }}" title="Vorperiode: {{ verlauf.vorperiode.likes }}">{{ b.text }}</span>
+    </div>
+  </a>
+  <a href="{{ tracks_url(seit) }}" class="stat-kpi">
+    <span class="meta">Erfolgreiche discover-Läufe</span>
+    <div class="stat-kpi-meta">
+      <span class="stat-kpi-val">{{ daten.funnel.runs_ok }} / {{ daten.funnel.runs_total }}</span>
+    </div>
+  </a>
+</div>
+
+<!-- Verlauf über die Zeit (Säulen gescannt + Linie Inbox auf zwei Achsen) -->
+<div class="card stat-grid-spaced">
+  <div class="card-header">
+    <h2 class="card-title">📈 Verlauf ({{ daten.days }} Tage, {% if resolution == 'woche' %}Wochenblöcke{% else %}täglich{% endif %})</h2>
+    <span class="badge badge-info">bis {{ verlauf.bis }}</span>
+  </div>
+  {% set n_buckets = verlauf.buckets | length %}
+  {% set max_scan = verlauf.maxima.gescannt if verlauf.maxima.gescannt > 0 else 1 %}
+  {% set max_inbox = verlauf.maxima.inbox if verlauf.maxima.inbox > 0 else 1 %}
+  {% set plot_w = 560 %}
+  {% set left_x = 42 %}
+  {% set right_x = left_x + plot_w %}
+  {% set base_y = 148 %}
+  {% set plot_h = 122 %}
+  {% set step = (plot_w / n_buckets) if n_buckets > 0 else plot_w %}
+  {% set bar_w = (step * 0.65) if (step * 0.65) >= 2 else 2 %}
+  {% set label_stride = ((n_buckets / 10) | round(0, 'ceil') | int) if n_buckets > 10 else 1 %}
+  <svg class="stat-verlauf" viewBox="0 0 644 176" role="img"
+       aria-label="Verlauf: gescannte Tracks (Säulen) und Inbox-Eingänge (Linie)">
+    <line class="stat-verlauf-grid" x1="{{ left_x }}" y1="{{ base_y - plot_h }}" x2="{{ right_x }}" y2="{{ base_y - plot_h }}"></line>
+    <line class="stat-verlauf-grid" x1="{{ left_x }}" y1="{{ base_y - (plot_h / 2) }}" x2="{{ right_x }}" y2="{{ base_y - (plot_h / 2) }}"></line>
+    <line class="stat-verlauf-achse" x1="{{ left_x }}" y1="{{ base_y }}" x2="{{ right_x }}" y2="{{ base_y }}"></line>
+    <text class="stat-verlauf-axis-l" x="{{ left_x - 5 }}" y="{{ base_y - plot_h + 4 }}">{{ verlauf.maxima.gescannt }}</text>
+    <text class="stat-verlauf-axis-l" x="{{ left_x - 5 }}" y="{{ base_y + 3 }}">0</text>
+    <text class="stat-verlauf-axis-r" x="{{ right_x + 5 }}" y="{{ base_y - plot_h + 4 }}">{{ verlauf.maxima.inbox }}</text>
+    <text class="stat-verlauf-axis-r" x="{{ right_x + 5 }}" y="{{ base_y + 3 }}">0</text>
+    {% set ns = namespace(punkte=[]) %}
+    {% for b in verlauf.buckets %}
+      {% set slot_x = left_x + loop.index0 * step %}
+      {% set bx = slot_x + (step - bar_w) / 2 %}
+      {% set cx = slot_x + step / 2 %}
+      {% set raw_h = ((plot_h * b.gescannt) / max_scan) | round(1) %}
+      {% set h = 2 if (b.gescannt > 0 and raw_h < 2) else raw_h %}
+      {% if b.gescannt > 0 %}
+      <rect class="stat-verlauf-bar" x="{{ bx | round(1) }}" y="{{ (base_y - h) | round(1) }}"
+            width="{{ bar_w | round(1) }}" height="{{ h }}" rx="2">
+        <title>{{ b.label }} (bis {{ b.bis }}): {{ b.gescannt }} gescannt, {{ b.inbox }} Inbox, {{ b.likes }} Likes</title>
+      </rect>
+      {% endif %}
+      {% set iy = (base_y - ((plot_h * b.inbox) / max_inbox)) | round(1) %}
+      {% set _ = ns.punkte.append((cx | round(1)) ~ "," ~ iy) %}
+      {% if loop.index0 % label_stride == 0 or loop.last %}
+      <text class="stat-verlauf-lbl" x="{{ cx | round(1) }}" y="166">{{ b.label }}</text>
+      {% endif %}
+    {% endfor %}
+    {% if verlauf.maxima.inbox > 0 %}
+    <polyline class="stat-verlauf-linie" points="{{ ns.punkte | join(' ') }}"></polyline>
+    {% for b in verlauf.buckets %}
+      {% set cx = (left_x + loop.index0 * step + step / 2) | round(1) %}
+      {% set iy = (base_y - ((plot_h * b.inbox) / max_inbox)) | round(1) %}
+      <circle class="stat-verlauf-punkt" cx="{{ cx }}" cy="{{ iy }}" r="3">
+        <title>{{ b.label }}: {{ b.inbox }} Inbox</title>
+      </circle>
+    {% endfor %}
+    {% endif %}
+  </svg>
+  <div class="stat-legende">
+    <span><span class="stat-dot stat-dot-scan"></span>Gescannt (linke Achse, max. {{ verlauf.maxima.gescannt }})</span>
+    <span><span class="stat-dot stat-dot-inbox"></span>Inbox (rechte Achse, max. {{ verlauf.maxima.inbox }})</span>
   </div>
 </div>
 
@@ -59,43 +336,281 @@
       <h2 class="card-title">🌪️ Pipeline-Funnel ({{ daten.days }} Tage)</h2>
       <span class="badge badge-info">Aktivität</span>
     </div>
-    <ul class="stat-kv-list">
-      <li class="stat-kv-row">
-        <span class="meta">Erfolgreiche Läufe</span>
-        <span class="mono"><strong>{{ daten.funnel.runs_ok }}</strong> / {{ daten.funnel.runs_total }}</span>
+    {% set f_max = [daten.funnel.tracks_scanned, daten.funnel.tracks_inbox, daten.funnel.tracks_rejected, daten.funnel.likes, 1] | max %}
+    <ul class="stat-bar-list">
+      <li>
+        <a href="{{ tracks_url(seit) }}" class="stat-bar-row">
+          <span class="meta">Gescannt</span>
+          <span class="stat-bar-track">
+            <span class="stat-bar-fill" style="width: {{ ((100 * daten.funnel.tracks_scanned) / f_max) | round | int }}%"></span>
+          </span>
+          <span class="stat-bar-num">{{ daten.funnel.tracks_scanned }}</span>
+        </a>
       </li>
-      <li class="stat-kv-row">
-        <span class="meta">Gescannte Tracks</span>
-        <span class="mono"><strong>{{ daten.funnel.tracks_scanned }}</strong></span>
+      <li>
+        <a href="{{ tracks_url(seit, status='inbox') }}" class="stat-bar-row">
+          <span class="meta">Inbox</span>
+          <span class="stat-bar-track">
+            <span class="stat-bar-fill stat-bar-fill-ok" style="width: {{ ((100 * daten.funnel.tracks_inbox) / f_max) | round | int }}%"></span>
+          </span>
+          <span class="stat-bar-num ok">{{ daten.funnel.tracks_inbox }}</span>
+        </a>
       </li>
-      <li class="stat-kv-row">
-        <span class="meta">Neue Inbox-Downloads</span>
-        <span class="mono ok"><strong>{{ daten.funnel.tracks_inbox }}</strong></span>
+      <li>
+        <a href="{{ tracks_url(seit, status='rejected') }}" class="stat-bar-row">
+          <span class="meta">Quarantäne</span>
+          <span class="stat-bar-track">
+            <span class="stat-bar-fill stat-bar-fill-warn" style="width: {{ ((100 * daten.funnel.tracks_rejected) / f_max) | round | int }}%"></span>
+          </span>
+          <span class="stat-bar-num warn">{{ daten.funnel.tracks_rejected }}</span>
+        </a>
       </li>
-      <li class="stat-kv-row">
-        <span class="meta">In Quarantäne</span>
-        <span class="mono warn"><strong>{{ daten.funnel.tracks_rejected }}</strong></span>
-      </li>
-      <li class="stat-kv-row">
-        <span class="meta">Kurations-Feedback</span>
-        <span class="mono">👍 {{ daten.funnel.likes }} &middot; 👎 {{ daten.funnel.dislikes }} &middot; ⏳ {{ daten.funnel.later }}</span>
+      <li>
+        <a href="/digest" class="stat-bar-row">
+          <span class="meta">Likes</span>
+          <span class="stat-bar-track">
+            <span class="stat-bar-fill stat-bar-fill-ok" style="width: {{ ((100 * daten.funnel.likes) / f_max) | round | int }}%"></span>
+          </span>
+          <span class="stat-bar-num">{{ daten.funnel.likes }}</span>
+        </a>
       </li>
     </ul>
+    <p class="meta mt-2 mb-0">
+      Läufe: <strong class="mono">{{ daten.funnel.runs_ok }}/{{ daten.funnel.runs_total }}</strong>
+      &middot; Feedback: 👍 {{ daten.funnel.likes }} &middot; 👎 {{ daten.funnel.dislikes }} &middot; ⏳ {{ daten.funnel.later }}
+    </p>
+  </div>
 
-    {% if daten.funnel.top_artists %}
-    <h3 class="stat-subhead">Top Artists in Inbox</h3>
-    <ul class="stat-kv-list">
-      {% for artist, count in daten.funnel.top_artists %}
-      <li class="stat-kv-row">
-        <span>{{ artist }}</span>
-        <span class="mono"><strong>{{ count }}</strong> Track{% if count != 1 %}s{% endif %}</span>
+  <!-- Läufe je Modus -->
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">⚙️ Läufe je Modus</h2>
+      <span class="badge badge-info">{{ laeufe | length }} Modi</span>
+    </div>
+    {% if not laeufe %}
+    <p class="meta mt-2 mb-0">Keine protokollierten Läufe im Zeitfenster.</p>
+    {% else %}
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Modus</th>
+            <th>Läufe</th>
+            <th>OK</th>
+            <th>Quote</th>
+            <th>Letzter Fehler</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for e in laeufe %}
+          <tr>
+            <td class="mono"><strong>{{ e.mode }}</strong></td>
+            <td class="mono">{{ e.laeufe }}</td>
+            <td class="mono">{{ e.ok }}</td>
+            <td class="mono {% if e.quote >= 1.0 %}ok{% else %}warn{% endif %}">{{ (e.quote * 100) | round(1) }} %</td>
+            <td class="meta">{{ e.letzter_fehler or "–" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Verteilungen: BPM, Keys, Key×BPM-Raster -->
+<div class="grid-cards stat-grid-spaced">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">🥁 BPM-Verteilung</h2>
+      <span class="badge badge-info">5 Bänder</span>
+    </div>
+    {% set bpm_max = (verteilungen.bpm | map(attribute='anzahl') | max) if verteilungen.bpm else 0 %}
+    {% set bpm_scale = bpm_max if bpm_max > 0 else 1 %}
+    <ul class="stat-bar-list">
+      {% for b in verteilungen.bpm %}
+      <li>
+        <a href="{{ tracks_url(seit, band=b.band) }}" class="stat-bar-row">
+          <span class="mono">{{ b.band }} BPM</span>
+          <span class="stat-bar-track">
+            <span class="stat-bar-fill" style="width: {{ ((100 * b.anzahl) / bpm_scale) | round | int }}%"></span>
+          </span>
+          <span class="stat-bar-num">{{ b.anzahl }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">🎹 Key-Verteilung</h2>
+      <span class="badge badge-info">{{ verteilungen.key_verteilung | length }} Keys</span>
+    </div>
+    {% if not verteilungen.key_verteilung %}
+    <p class="meta mt-2 mb-0">Keine Tracks mit erkanntem Key im Zeitfenster.</p>
+    {% else %}
+    {% set key_max = verteilungen.key_verteilung[0].anzahl if verteilungen.key_verteilung[0].anzahl > 0 else 1 %}
+    <ul class="stat-bar-list">
+      {% for k in verteilungen.key_verteilung[:10] %}
+      <li>
+        <a href="{{ tracks_url(seit, key_camelot=k.key) }}" class="stat-bar-row">
+          <span class="mono"><strong>{{ k.key }}</strong></span>
+          <span class="stat-bar-track">
+            <span class="stat-bar-fill" style="width: {{ ((100 * k.anzahl) / key_max) | round | int }}%"></span>
+          </span>
+          <span class="stat-bar-num">{{ k.anzahl }}</span>
+        </a>
       </li>
       {% endfor %}
     </ul>
     {% endif %}
   </div>
+</div>
 
-  <!-- Trending Artists -->
+<!-- Key×BPM-Raster -->
+<div class="card stat-grid-spaced">
+  <div class="card-header">
+    <h2 class="card-title">🧩 Key&times;BPM-Raster</h2>
+    <span class="meta">Top-8 Keys &times; 5 BPM-Bänder &middot; Klick öffnet den Track-Explorer</span>
+  </div>
+  {% if not verteilungen.raster.spalten %}
+  <p class="meta mt-2 mb-0">Keine Tracks mit BPM und Key im Zeitfenster.</p>
+  {% else %}
+  <div class="table-scroll">
+    <table class="stat-raster-table">
+      <thead>
+        <tr>
+          <th>BPM / Key</th>
+          {% for spalte in verteilungen.raster.spalten %}
+          <th><a href="{{ tracks_url(seit, key_camelot=spalte) }}" class="stat-num-link">{{ spalte }}</a></th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for zeile in verteilungen.raster.zeilen %}
+        {% set z_idx = loop.index0 %}
+        <tr>
+          <td class="stat-raster-band">
+            <a href="{{ tracks_url(seit, band=zeile) }}" class="stat-num-link">{{ zeile }}</a>
+          </td>
+          {% for spalte in verteilungen.raster.spalten %}
+          {% set wert = verteilungen.raster.werte[z_idx][loop.index0] %}
+          <td>
+            <a href="{{ tracks_url(seit, band=zeile, key_camelot=spalte) }}"
+               class="stat-raster-cell {% if wert > 0 %}stat-raster-hit{% else %}stat-raster-leer{% endif %}">{{ wert }}</a>
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
+<!-- Qualität, Formate und Top-Artists -->
+<div class="grid-cards stat-grid-spaced">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">✅ Qualität &amp; Formate</h2>
+      <span class="badge badge-info">Technik</span>
+    </div>
+    <h3 class="stat-subhead">Qualität</h3>
+    {% if not verteilungen.qualitaet %}
+    <p class="meta mt-1 mb-0">Keine Tracks im Zeitfenster.</p>
+    {% else %}
+    {% set q_max = verteilungen.qualitaet[0].anzahl if verteilungen.qualitaet[0].anzahl > 0 else 1 %}
+    <ul class="stat-bar-list">
+      {% for q in verteilungen.qualitaet %}
+      <li>
+        <a href="{{ tracks_url(seit, quality=q.status) }}" class="stat-bar-row">
+          <span class="mono">{{ q.status }}</span>
+          <span class="stat-bar-track">
+            <span class="stat-bar-fill {% if q.status == 'ok' %}stat-bar-fill-ok{% else %}stat-bar-fill-warn{% endif %}"
+                  style="width: {{ ((100 * q.anzahl) / q_max) | round | int }}%"></span>
+          </span>
+          <span class="stat-bar-num">{{ q.anzahl }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    <h3 class="stat-subhead">Formate</h3>
+    {% if not verteilungen.formate %}
+    <p class="meta mt-1 mb-0">Keine Formatdaten im Zeitfenster.</p>
+    {% else %}
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Format</th>
+            <th>Tracks</th>
+            <th>Max. Bitrate</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in verteilungen.formate %}
+          <tr>
+            <td class="mono"><strong>{{ f.format }}</strong></td>
+            <td class="mono"><a href="{{ tracks_url(seit) }}" class="stat-num-link">{{ f.anzahl }}</a></td>
+            <td class="mono meta">{% if f.bitrate is not none %}{{ f.bitrate }} kbps{% else %}–{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Top-Artists in Inbox mit Sortierlinks -->
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">🎵 Top-Artists (Inbox)</h2>
+      <span class="badge badge-info">{{ artists | length }} Artists</span>
+    </div>
+    {% set next_name_dir = 'desc' if (sort_by == 'name' and sort_dir == 'asc') else 'asc' %}
+    {% set next_tracks_dir = 'asc' if (sort_by == 'tracks' and sort_dir == 'desc') else 'desc' %}
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>
+              <a href="/statistik?days={{ daten.days }}&amp;resolution={{ resolution }}&amp;sort=name&amp;dir={{ next_name_dir }}"
+                 class="stat-sort-link">
+                Artist {% if sort_by == 'name' %}{% if sort_dir == 'asc' %}▲{% else %}▼{% endif %}{% endif %}
+              </a>
+            </th>
+            <th>
+              <a href="/statistik?days={{ daten.days }}&amp;resolution={{ resolution }}&amp;sort=tracks&amp;dir={{ next_tracks_dir }}"
+                 class="stat-sort-link">
+                Tracks {% if sort_by == 'tracks' %}{% if sort_dir == 'asc' %}▲{% else %}▼{% endif %}{% endif %}
+              </a>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if not artists %}
+          <tr class="table-empty">
+            <td colspan="2" class="meta">Keine Inbox-Tracks im Zeitraum.</td>
+          </tr>
+          {% else %}
+          {% for a in artists %}
+          <tr>
+            <td><a href="{{ tracks_url(seit, status='inbox', q=a.name) }}" class="stat-num-link"><strong>{{ a.name }}</strong></a></td>
+            <td class="mono"><a href="{{ tracks_url(seit, status='inbox', q=a.name) }}" class="stat-num-link">{{ a.tracks }}</a></td>
+          </tr>
+          {% endfor %}
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Trend-Radar -->
+<div class="grid-cards stat-grid-spaced">
   <div class="card">
     <div class="card-header">
       <h2 class="card-title">📈 Trending Artists</h2>
@@ -105,7 +620,7 @@
     <p class="meta mt-2 mb-0">Keine Artist-Trends im Zeitraum erkannt.</p>
     {% else %}
     <div class="table-scroll">
-      <table class="data-table">
+      <table>
         <thead>
           <tr>
             <th>Artist</th>
@@ -116,9 +631,9 @@
         <tbody>
           {% for a in daten.trends.artists %}
           <tr>
-            <td data-label="Artist"><strong>{{ a.name }}</strong></td>
-            <td data-label="Wachstum" class="mono ok">+{{ (a.growth_rate * 100) | round(1) }} %</td>
-            <td data-label="Zuwachs" class="mono">+{{ a.delta }} Likes</td>
+            <td><a href="{{ tracks_url(seit, q=a.name) }}" class="stat-num-link"><strong>{{ a.name }}</strong></a></td>
+            <td class="mono ok">+{{ (a.growth_rate * 100) | round(1) }} %</td>
+            <td class="mono">+{{ a.delta }} Likes</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -127,7 +642,6 @@
     {% endif %}
   </div>
 
-  <!-- Top Tracks -->
   <div class="card">
     <div class="card-header">
       <h2 class="card-title">🔥 Top-Tracks nach Wachstum</h2>
@@ -137,7 +651,7 @@
     <p class="meta mt-2 mb-0">Keine Track-Trends im Zeitraum erkannt.</p>
     {% else %}
     <div class="table-scroll">
-      <table class="data-table">
+      <table>
         <thead>
           <tr>
             <th>Track</th>
@@ -148,11 +662,13 @@
         <tbody>
           {% for t in daten.trends.tracks %}
           <tr>
-            <td data-label="Track">
-              <strong>{{ t.artist }}</strong> &ndash; {{ t.title }}
+            <td>
+              <a href="{{ tracks_url(seit, q=t.title) }}" class="stat-num-link">
+                <strong>{{ t.artist }}</strong> &ndash; {{ t.title }}
+              </a>
             </td>
-            <td data-label="Wachstum" class="mono ok">+{{ (t.growth_rate * 100) | round(1) }} %</td>
-            <td data-label="Zuwachs" class="mono">+{{ t.delta_likes }} Likes</td>
+            <td class="mono ok">+{{ (t.growth_rate * 100) | round(1) }} %</td>
+            <td class="mono">+{{ t.delta_likes }} Likes</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -161,7 +677,6 @@
     {% endif %}
   </div>
 
-  <!-- Trending Tags -->
   <div class="card">
     <div class="card-header">
       <h2 class="card-title">🏷️ Trending Tags</h2>
@@ -171,7 +686,7 @@
     <p class="meta mt-2 mb-0">Keine Tag-Trends im Zeitraum erkannt.</p>
     {% else %}
     <div class="table-scroll">
-      <table class="data-table">
+      <table>
         <thead>
           <tr>
             <th>Tag</th>
@@ -182,9 +697,9 @@
         <tbody>
           {% for tag in daten.trends.tags %}
           <tr>
-            <td data-label="Tag"><code>{{ tag.tag }}</code></td>
-            <td data-label="Wachstum" class="mono ok">+{{ (tag.growth_rate * 100) | round(1) }} %</td>
-            <td data-label="Zuwachs" class="mono">+{{ tag.delta }} Engagement</td>
+            <td><a href="{{ tracks_url(seit, tag=tag.tag) }}" class="stat-num-link"><code>{{ tag.tag }}</code></a></td>
+            <td class="mono ok">+{{ (tag.growth_rate * 100) | round(1) }} %</td>
+            <td class="mono">+{{ tag.delta }} Engagement</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -192,5 +707,17 @@
     </div>
     {% endif %}
   </div>
+</div>
+
+<!-- Aufklappbarer Telegram-Digest-Text -->
+<div class="card stat-grid-spaced">
+  <details class="stat-digest">
+    <summary class="stat-digest-summary">📊 Woche im Überblick (Telegram-Digest)</summary>
+    {% if digest_text %}
+    <pre class="woche-text">{{ digest_text }}</pre>
+    {% else %}
+    <p class="meta mt-09 mb-0">Noch keine Daten für den Wochenüberblick vorhanden.</p>
+    {% endif %}
+  </details>
 </div>
 {% endblock %}

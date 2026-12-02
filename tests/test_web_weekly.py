@@ -1,4 +1,4 @@
-"""Wochenüberblick im Dashboard: derselbe Text wie im Telegram-Digest plus Balkendiagramm."""
+"""Wochenüberblick und Verlauf im Dashboard: Telegram-Digest auf /statistik, Verlauf auf /."""
 from __future__ import annotations
 
 import html
@@ -7,14 +7,13 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 import sc_digger.stats as stats_mod
 from sc_digger.models import Config
-from sc_digger.stats import DigestStats, calculate_stats, send_weekly_digest, weekly_digest_text
+from sc_digger.stats import send_weekly_digest, weekly_digest_text
 from sc_digger.web.app import create_app
-from sc_digger.web.status import weekly_chart_bars
+from sc_digger.web.statistik import collect_verlauf
 
 ROOT = Path(__file__).resolve().parents[1]
 PASSWORD = "woche-pw"
@@ -50,20 +49,31 @@ def seed(tmp_path: Path) -> None:
 
 def text_of(response_text: str) -> str:
     match = re.search(r'<pre class="woche-text">(.*?)</pre>', response_text, re.DOTALL)
-    assert match, "Wochenüberblick-Karte fehlt auf der Startseite"
+    assert match, "Wochenüberblick-Text fehlt auf /statistik"
     return html.unescape(match.group(1))
 
 
-def test_weekly_chart_bars_use_digest_values_in_order():
-    stats = DigestStats(days=7, tracks_scanned=120, tracks_inbox=15,
-                        tracks_rejected=4, likes=5, dislikes=2)
-    bars = weekly_chart_bars(stats)
-    assert [b["label"] for b in bars] == ["gescannt", "Inbox", "abgelehnt", "Likes", "Dislikes"]
-    assert [b["value"] for b in bars] == [120, 15, 4, 5, 2]
-    assert [b["height"] for b in bars] == [78, 10, 3, 3, 1]
-    assert bars[0]["y"] == 18
-    assert weekly_chart_bars(DigestStats(days=7)) == []
-    assert weekly_chart_bars(None) == []
+def test_wochenverlauf_liefert_14_tage_fuer_startseite(tmp_path: Path):
+    seed(tmp_path)
+    verlauf = collect_verlauf(
+        tmp_path / "tracks.sqlite",
+        tmp_path / "seen.sqlite",
+        days=14,
+    )
+    assert len(verlauf["buckets"]) == 14
+    assert verlauf["summen"] == {"gescannt": 120, "inbox": 1, "likes": 1}
+    assert verlauf["maxima"]["gescannt"] == 120
+    assert verlauf["maxima"]["inbox"] == 1
+
+    leer = collect_verlauf(
+        tmp_path / "fehlt_tracks.sqlite",
+        tmp_path / "fehlt_seen.sqlite",
+        days=14,
+    )
+    assert len(leer["buckets"]) == 14
+    assert leer["summen"] == {"gescannt": 0, "inbox": 0, "likes": 0}
+    assert not (tmp_path / "fehlt_tracks.sqlite").exists()
+    assert not (tmp_path / "fehlt_seen.sqlite").exists()
 
 
 def test_dashboard_text_equals_the_text_sent_to_telegram(tmp_path, monkeypatch):
@@ -78,30 +88,49 @@ def test_dashboard_text_equals_the_text_sent_to_telegram(tmp_path, monkeypatch):
     stats = send_weekly_digest(cfg)
     assert sent[0] == weekly_digest_text(cfg, stats)
 
-    response = TestClient(create_app(cfg, password=PASSWORD)).get("/", auth=AUTH)
+    client = TestClient(create_app(cfg, password=PASSWORD))
+    response = client.get("/statistik?days=7", auth=AUTH)
     assert response.status_code == 200
+    assert "<details" in response.text
     assert text_of(response.text) == sent[0]
 
 
 def test_dashboard_shows_digest_details_and_chart(tmp_path):
     seed(tmp_path)
-    response = TestClient(create_app(make_cfg(tmp_path), password=PASSWORD)).get("/", auth=AUTH)
-    assert response.status_code == 200
-    text = text_of(response.text)
+    client = TestClient(create_app(make_cfg(tmp_path), password=PASSWORD))
+
+    # Telegram-Digest-Text liegt aufklappbar auf /statistik (auch bei minimalem Schema).
+    stat_resp = client.get("/statistik?days=7", auth=AUTH)
+    assert stat_resp.status_code == 200
+    text = text_of(stat_resp.text)
     assert text.startswith("📊 Woche im Überblick\n\nStatistiken der letzten 7 Tage:")
     assert "Qualitätsverteilung:" in text
     assert "fake: 1" in text
     assert "👍 Likes: 1" in text
-    heights = [int(h) for h in re.findall(r'<rect class="woche-bar"[^>]*height="(\d+)"',
-                                          response.text)]
-    assert len(heights) == 5
-    assert heights[0] == 78  # gescannte Tracks sind der größte Balken
-    for label in ("gescannt", "Inbox", "abgelehnt", "Likes", "Dislikes"):
-        assert f'>{label}</text>' in response.text
+
+    # Startseite zeigt statt <pre class="woche-text"> die 14-Tage-Verlaufskarte #wochenverlauf.
+    start_resp = client.get("/", auth=AUTH)
+    assert start_resp.status_code == 200
+    assert '<pre class="woche-text">' not in start_resp.text
+    assert 'id="wochenverlauf"' in start_resp.text
+    assert 'class="verlauf-chart"' in start_resp.text
+    assert '<rect class="verlauf-bar"' in start_resp.text
+    assert 'href="/statistik"' in start_resp.text
 
 
 def test_dashboard_without_databases_shows_hint(tmp_path):
-    response = TestClient(create_app(make_cfg(tmp_path), password=PASSWORD)).get("/", auth=AUTH)
-    assert response.status_code == 200
-    assert "Noch keine Daten für den Wochenüberblick vorhanden." in response.text
-    assert "<rect class=\"woche-bar\"" not in response.text
+    cfg = make_cfg(tmp_path)
+    client = TestClient(create_app(cfg, password=PASSWORD))
+
+    start_resp = client.get("/", auth=AUTH)
+    assert start_resp.status_code == 200
+    assert 'id="wochenverlauf"' in start_resp.text
+    assert "Noch keine Daten für den 14-Tage-Verlauf vorhanden." in start_resp.text
+    assert '<rect class="verlauf-bar"' not in start_resp.text
+
+    stat_resp = client.get("/statistik?days=7", auth=AUTH)
+    assert stat_resp.status_code == 200
+    assert "Noch keine Daten für den Wochenüberblick vorhanden." in stat_resp.text
+    assert '<pre class="woche-text">' not in stat_resp.text
+    assert not (tmp_path / "tracks.sqlite").exists()
+    assert not (tmp_path / "seen.sqlite").exists()

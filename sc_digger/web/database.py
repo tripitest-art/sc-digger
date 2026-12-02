@@ -18,6 +18,7 @@ import re
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -266,6 +267,24 @@ def get_collection_overview(db_path: str | Path) -> CollectionOverview:
     )
 
 
+def _seit_datum(raw: str | None) -> str | None:
+    """Prüft ein ISO-Datum JJJJ-MM-TT für den Zeitfilter `since`.
+
+    Liefert ``'<JJJJ-MM-TT> 00:00:00'`` für echte Kalenderdaten; alles andere wird ignoriert
+    (Rückgabe ``None``), statt die Track-Liste zu leeren.
+    """
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if len(text) != 10 or text[4] != "-" or text[7] != "-":
+        return None
+    try:
+        parsed = date.fromisoformat(text)
+    except ValueError:
+        return None
+    return f"{parsed.isoformat()} 00:00:00"
+
+
 def query_tracks(
     db_path: str | Path,
     *,
@@ -279,6 +298,7 @@ def query_tracks(
     adopted: bool | None = None,
     breakdown_ratio_max: float | None = None,
     taste_min: float | None = None,
+    since: str | None = None,
     sort: str | None = None,
     descending: bool = False,
     limit: int = DEFAULT_LIMIT,
@@ -343,6 +363,10 @@ def query_tracks(
         if clause:
             where.append(f"({clause})")
             params.extend(extra)
+    since_ts = _seit_datum(since)
+    if since_ts is not None:
+        where.append("tracks.created_at >= ?")
+        params.append(since_ts)
     if norm_tag:
         where.append("track_tags.tag = ?")
         params.append(norm_tag)
@@ -366,6 +390,8 @@ def query_tracks(
             if breakdown_ratio_max is not None and "breakdown_ratio" not in available:
                 return TrackSearchResult()
             if taste_min is not None and "taste_score" not in available:
+                return TrackSearchResult()
+            if since_ts is not None and "created_at" not in available:
                 return TrackSearchResult()
             total = int(db.execute(
                 f"SELECT COUNT(*) FROM {from_clause}{clause_sql}", params
