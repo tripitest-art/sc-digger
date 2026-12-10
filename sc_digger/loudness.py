@@ -1,6 +1,7 @@
 """Lautheits-Normalisierung für Downloads in der Inbox (-8.5 LUFS, samplegenau)."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 import math
 import os
@@ -13,6 +14,7 @@ import uuid
 import numpy as np
 import soundfile as sf
 
+from sc_digger.cues import read_string_tags
 from sc_digger.models import Config
 
 log = logging.getLogger(__name__)
@@ -21,6 +23,82 @@ SUBFORMAT_PCM = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x
 # Streaming-Größen für den 1-GB-RAM-Server: Dateien werden blockweise statt komplett im RAM verarbeitet.
 _COPY_CHUNK_BYTES = 64 * 1024
 _GAIN_CHUNK_FRAMES = 65536
+
+NORM_TARGET_TAG = "SCDIGGER_NORM_TARGET"
+NORM_TP_LIMIT_TAG = "SCDIGGER_NORM_TP_LIMIT"
+NORM_GAIN_TAG = "SCDIGGER_GAIN_DB"
+MP3_GAIN_STEP_DB = 1.50515
+
+
+@dataclass
+class LoudnessResult:
+    """Ergebnis einer Inbox-Normalisierung."""
+
+    status: str
+    gain_db: float
+    measured_lufs: float | None = None
+    measured_tp: float | None = None
+    final_lufs: float | None = None
+    final_tp: float | None = None
+
+
+def _finite_float(val: object) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def read_normalization_marker(path: Path) -> dict[str, float] | None:
+    """Liest die Normalisierungs-Marker aus den Datei-Tags.
+
+    Gibt None zurück, wenn NORM_TARGET_TAG fehlt oder unlesbar ist. Wirft nie.
+    """
+    try:
+        raw = read_string_tags(path, (NORM_TARGET_TAG, NORM_TP_LIMIT_TAG, NORM_GAIN_TAG))
+        target = _finite_float(raw.get(NORM_TARGET_TAG))
+        if target is None:
+            return None
+        marker: dict[str, float] = {"target_lufs": target}
+        tp_limit = _finite_float(raw.get(NORM_TP_LIMIT_TAG))
+        if tp_limit is not None:
+            marker["max_true_peak_dbfs"] = tp_limit
+        gain_db = _finite_float(raw.get(NORM_GAIN_TAG))
+        if gain_db is not None:
+            marker["gain_db"] = gain_db
+        return marker
+    except Exception:
+        return None
+
+
+def is_already_normalized(
+    path: Path,
+    *,
+    target_lufs: float,
+    max_true_peak_dbfs: float,
+    target_tol: float = 0.05,
+) -> bool:
+    """True, wenn ein gültiger Marker für dasselbe Zielpegel-/True-Peak-Limit vorliegt. Wirft nie."""
+    try:
+        marker = read_normalization_marker(path)
+        if marker is None:
+            return False
+        t_f = _finite_float(target_lufs)
+        tp_f = _finite_float(max_true_peak_dbfs)
+        tol_f = _finite_float(target_tol)
+        if t_f is None or tp_f is None or tol_f is None or tol_f < 0:
+            return False
+        if abs(marker["target_lufs"] - t_f) > tol_f:
+            return False
+        if "max_true_peak_dbfs" in marker:
+            if abs(marker["max_true_peak_dbfs"] - tp_f) > tol_f:
+                return False
+        return True
+    except Exception:
+        return False
 
 
 def plan_gain(
@@ -346,22 +424,32 @@ def _apply_gain_flac_stream(path: Path, dst: BinaryIO, factor: float, temp_files
     enc_tmp = path.with_name(f".{path.name}.enc.{uuid.uuid4().hex}.flac")
     temp_files.append(enc_tmp)
 
-    if info.subtype == "PCM_16":
-        samples, sr = sf.read(str(path), dtype="int16")
-        f_samples = samples.astype(np.float64)
-        scaled = f_samples * factor + _tpdf_dither(f_samples.shape)
-        clipped = np.clip(np.round(scaled), -32768, 32767).astype(np.int16)
-        sf.write(str(enc_tmp), clipped, sr, subtype="PCM_16", format="FLAC")
-    elif info.subtype == "PCM_24":
-        samples_32, sr = sf.read(str(path), dtype="int32")
-        samples_24 = samples_32 >> 8
-        f_samples = samples_24.astype(np.float64)
-        scaled = f_samples * factor + _tpdf_dither(f_samples.shape)
-        clipped = np.clip(np.round(scaled), -8388608, 8388607).astype(np.int32)
-        to_write = clipped << 8
-        sf.write(str(enc_tmp), to_write, sr, subtype="PCM_24", format="FLAC")
-    else:
-        return False
+    dtype = "int16" if info.subtype == "PCM_16" else "int32"
+    with (
+        sf.SoundFile(str(path), "r") as src_sf,
+        sf.SoundFile(
+            str(enc_tmp),
+            "w",
+            samplerate=info.samplerate,
+            channels=info.channels,
+            format="FLAC",
+            subtype=info.subtype,
+        ) as dst_sf,
+    ):
+        for block in src_sf.blocks(blocksize=_GAIN_CHUNK_FRAMES, dtype=dtype, always_2d=True):
+            if info.subtype == "PCM_16":
+                f_samples = block.astype(np.float64)
+                scaled = f_samples * factor + _tpdf_dither(f_samples.shape)
+                clipped = np.clip(np.round(scaled), -32768, 32767).astype(np.int16)
+                dst_sf.write(clipped)
+            elif info.subtype == "PCM_24":
+                samples_24 = block >> 8
+                f_samples = samples_24.astype(np.float64)
+                scaled = f_samples * factor + _tpdf_dither(f_samples.shape)
+                clipped = np.clip(np.round(scaled), -8388608, 8388607).astype(np.int32)
+                dst_sf.write(clipped << 8)
+            else:
+                return False
 
     enc_size = enc_tmp.stat().st_size
     with open(enc_tmp, "rb") as enc_fh:
@@ -497,53 +585,347 @@ def apply_gain(path: Path, gain_db: float) -> bool:
                 pass
 
 
-def normalize_inbox_file(path: Path, report: dict | None, cfg: Config) -> float:
-    """Normalisiert eine frisch geladene Inbox-Datei nach cfg.raw["loudness"] und aktualisiert report.
+_MPEG1_L3_BITRATES = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)
+_MPEG2_L3_BITRATES = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0)
+_MPEG_SAMPLERATES = {
+    3: (44100, 48000, 32000),  # MPEG-1
+    2: (22050, 24000, 16000),  # MPEG-2
+    0: (11025, 12000, 8000),   # MPEG-2.5
+}
 
-    - Abschnitt "loudness" fehlt, normalize_inbox falsch oder report kein dict -> 0.0, nichts passiert.
-    - gain = plan_gain(report.get("integrated_lufs"), report.get("true_peak_dbfs"),
-                       target_lufs=<target_lufs, Default -8.5>,
-                       max_true_peak_dbfs=<max_true_peak_dbfs, Default -0.5>)
-    - gain == 0.0 oder apply_gain(path, gain) False -> 0.0, report unverändert.
-    - Sonst report in place: integrated_lufs += gain; true_peak_dbfs += gain (falls nicht None);
-      loudness_range_lu unverändert; neuer Schlüssel "gain_applied_db" = gain. Rückgabe gain.
-      (Keine Neumessung: lineare Verstärkung verschiebt LUFS und True Peak exakt um gain.)
+
+def _mpeg_crc16(data: bytes) -> int:
+    """CRC-16/IBM (Poly 0x8005, Init 0xFFFF) für geschützte MPEG-Audio-Frames."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x8005) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc
+
+
+def _read_bits(buf: bytearray | bytes, bit_offset: int, width: int = 8) -> int:
+    val = 0
+    for i in range(width):
+        b_idx = (bit_offset + i) >> 3
+        bit_idx = 7 - ((bit_offset + i) & 7)
+        val = (val << 1) | ((buf[b_idx] >> bit_idx) & 1)
+    return val
+
+
+def _write_bits(buf: bytearray, bit_offset: int, value: int, width: int = 8) -> None:
+    for i in range(width):
+        b_idx = (bit_offset + i) >> 3
+        bit_idx = 7 - ((bit_offset + i) & 7)
+        bit = (value >> (width - 1 - i)) & 1
+        if bit:
+            buf[b_idx] |= 1 << bit_idx
+        else:
+            buf[b_idx] &= ~(1 << bit_idx)
+
+
+def _parse_id3v2_end(fh: BinaryIO, file_size: int) -> int:
+    fh.seek(0)
+    head = fh.read(10)
+    if len(head) == 10 and head[:3] == b"ID3":
+        if head[3] >= 0xFF or head[4] >= 0xFF or any(b >= 0x80 for b in head[6:10]):
+            raise ValueError("Ungültiger ID3v2-Header")
+        size = (
+            ((head[6] & 0x7F) << 21)
+            | ((head[7] & 0x7F) << 14)
+            | ((head[8] & 0x7F) << 7)
+            | (head[9] & 0x7F)
+        )
+        footer = 10 if (head[5] & 0x10) else 0
+        end = 10 + size + footer
+        if end > file_size:
+            raise ValueError("ID3v2-Header überschreitet Dateigröße")
+        return end
+    return 0
+
+
+def _parse_mp3_frame_header(hdr: bytes) -> tuple[bool, int, int, int, int, int, int]:
+    """Parst einen 4-Byte-MPEG-Layer-III-Header.
+
+    Rückgabe: (has_crc, frame_size, side_info_size, n_granules, n_channels, side_hdr_bits, ch_info_bits)
+    """
+    if len(hdr) < 4 or hdr[0] != 0xFF or (hdr[1] & 0xE0) != 0xE0:
+        raise ValueError("Ungültiges MP3-Syncwort")
+    mpeg_id = (hdr[1] >> 3) & 0x03
+    layer = (hdr[1] >> 1) & 0x03
+    if mpeg_id == 1 or layer != 1:  # Nur MPEG-1/2/2.5 Layer III
+        raise ValueError("Kein gültiger MPEG-Layer-III-Frame")
+    has_crc = (hdr[1] & 0x01) == 0
+    br_idx = (hdr[2] >> 4) & 0x0F
+    sr_idx = (hdr[2] >> 2) & 0x03
+    pad = (hdr[2] >> 1) & 0x01
+    if br_idx == 0 or br_idx == 15 or sr_idx == 3:
+        raise ValueError("Ungültige Bitrate oder Samplerate im MP3-Frame")
+
+    samplerate = _MPEG_SAMPLERATES[mpeg_id][sr_idx]
+    bitrate_kbps = (_MPEG1_L3_BITRATES if mpeg_id == 3 else _MPEG2_L3_BITRATES)[br_idx]
+    bitrate_bps = bitrate_kbps * 1000
+    mode = (hdr[3] >> 6) & 0x03
+    n_channels = 1 if mode == 3 else 2
+
+    if mpeg_id == 3:  # MPEG-1 (ISO/IEC 11172-3 Tabelle 2.4.1.7)
+        # Jede Granule/Channel-Info ist exakt 59 Bit breit – unabhängig von window_switching_flag:
+        # 12 (part2_3_length) + 9 (big_values) + 8 (global_gain, Offset 21) + 4 (scalefac_compress)
+        # + 1 (window_switching_flag) + 22 (entweder 2+1+10+9 bei flag=1 ODER 15+4+3 bei flag=0)
+        # + 1 (preflag) + 1 (scalefac_scale) + 1 (count1table_select) = 59 Bit.
+        frame_size = (144 * bitrate_bps) // samplerate + pad
+        n_granules = 2
+        side_info_size = 17 if n_channels == 1 else 32
+        side_hdr_bits = 18 if n_channels == 1 else 20
+        ch_info_bits = 59
+    else:  # MPEG-2 / 2.5 (ISO/IEC 13818-3): 12+9+8+9+1+22+0+1+1 = 63 Bit (ebenfalls konstant)
+        frame_size = (72 * bitrate_bps) // samplerate + pad
+        n_granules = 1
+        side_info_size = 9 if n_channels == 1 else 17
+        side_hdr_bits = 9 if n_channels == 1 else 10
+        ch_info_bits = 63
+
+    min_size = 4 + (2 if has_crc else 0) + side_info_size
+    if frame_size < min_size:
+        raise ValueError("MP3-Frame kleiner als Header + Side-Info")
+    return has_crc, frame_size, side_info_size, n_granules, n_channels, side_hdr_bits, ch_info_bits
+
+
+def apply_mp3_global_gain(path: Path, gain_db: float) -> tuple[bool, float]:
+    """Skaliert eine MP3-Datei verlustfrei über das 8-Bit-global_gain-Feld in 1,50515-dB-Schritten.
+
+    ID3v2, ID3v1/APEv2 und Xing/Info/VBRI-Frames bleiben byte-identisch.
+    Rückgabe: (True, applied_db) bei Änderung, sonst (False, 0.0). Wirft nie.
+    """
+    if isinstance(gain_db, bool) or not isinstance(gain_db, (int, float)):
+        return False, 0.0
+    if not math.isfinite(gain_db):
+        return False, 0.0
+    steps = round(float(gain_db) / MP3_GAIN_STEP_DB)
+    if steps == 0:
+        return False, 0.0
+    if not isinstance(path, Path):
+        path = Path(path)
+    if not path.is_file():
+        return False, 0.0
+
+    temp_out: Path | None = None
+    try:
+        st = path.stat()
+        file_size = st.st_size
+        if file_size < 16:
+            return False, 0.0
+
+        temp_out = path.with_name(f".{path.name}.tmp.{uuid.uuid4().hex}")
+        audio_frames_modified = 0
+
+        with open(path, "rb") as src, open(temp_out, "wb") as dst:
+            id3_end = _parse_id3v2_end(src, file_size)
+            src.seek(0)
+            if id3_end > 0:
+                _copy_bytes(src, dst, id3_end)
+
+            pos = id3_end
+            is_first_frame = True
+            while pos < file_size:
+                src.seek(pos)
+                peek = src.read(8)
+                if not peek:
+                    break
+                if peek[:3] == b"TAG" and file_size - pos == 128:
+                    break
+                if peek[:4] == b"TAG+" and file_size - pos in (227, 227 + 128):
+                    break
+                if peek == b"APETAGEX":
+                    break
+
+                src.seek(pos)
+                hdr = src.read(4)
+                has_crc, frame_size, side_info_size, n_granules, n_channels, side_hdr_bits, ch_info_bits = (
+                    _parse_mp3_frame_header(hdr)
+                )
+                if pos + frame_size > file_size:
+                    raise ValueError("Abgeschnittener MP3-Frame am Dateiende")
+
+                body = src.read(frame_size - 4)
+                if len(body) != frame_size - 4:
+                    raise ValueError("Unerwartetes Dateiende im MP3-Frame")
+                frame = bytearray(hdr + body)
+                side_start = 4 + (2 if has_crc else 0)
+                side_end = side_start + side_info_size
+
+                is_vbr_header = is_first_frame and (
+                    (side_end + 4 <= len(frame) and frame[side_end : side_end + 4] in (b"Xing", b"Info"))
+                    or (len(frame) >= 40 and frame[36:40] == b"VBRI")
+                )
+                is_first_frame = False
+
+                if not is_vbr_header:
+                    side_buf = bytearray(frame[side_start:side_end])
+                    for gr in range(n_granules):
+                        for ch in range(n_channels):
+                            gg_bit_offset = side_hdr_bits + (gr * n_channels + ch) * ch_info_bits + 21
+                            gg = _read_bits(side_buf, gg_bit_offset, 8)
+                            new_gg = max(0, min(255, gg + steps))
+                            _write_bits(side_buf, gg_bit_offset, new_gg, 8)
+                    frame[side_start:side_end] = side_buf
+                    if has_crc:
+                        crc = _mpeg_crc16(bytes(frame[2:4]) + bytes(frame[side_start:side_end]))
+                        frame[4:6] = struct.pack(">H", crc)
+                    audio_frames_modified += 1
+
+                dst.write(frame)
+                pos += frame_size
+
+            if audio_frames_modified == 0:
+                return False, 0.0
+
+            tail = file_size - pos
+            if tail > 0:
+                src.seek(pos)
+                _copy_bytes(src, dst, tail)
+
+        os.chmod(temp_out, stat.S_IMODE(st.st_mode))
+        os.replace(temp_out, path)
+        temp_out = None
+        return True, round(steps * MP3_GAIN_STEP_DB, 2)
+    except Exception as e:
+        log.warning("Fehler bei der Normalisierung von %s: %s", path, e)
+        return False, 0.0
+    finally:
+        if temp_out is not None:
+            try:
+                if temp_out.exists():
+                    temp_out.unlink()
+            except Exception:
+                pass
+
+
+def normalize_inbox_file_result(path: Path, report: dict | None, cfg: Config) -> LoudnessResult:
+    """Normalisiert eine Inbox-Datei nach cfg.raw["loudness"] und liefert ein strukturiertes LoudnessResult.
+
+    - Bei status != "applied" (disabled, already_normalized, within_tolerance, unsupported_format, failed)
+      bleibt report vollständig unverändert.
+    - Bei status == "applied" werden integrated_lufs, true_peak_dbfs, gain_applied_db,
+      norm_target_lufs, norm_max_true_peak_dbfs und normalization_status in report gesetzt.
     Wirft nie.
     """
     try:
+        measured_lufs = _finite_float(report.get("integrated_lufs")) if isinstance(report, dict) else None
+        measured_tp = _finite_float(report.get("true_peak_dbfs")) if isinstance(report, dict) else None
         if not isinstance(report, dict):
-            return 0.0
+            return LoudnessResult(status="disabled", gain_db=0.0)
+
         loudness_cfg = (
             cfg.raw.get("loudness")
             if (cfg and hasattr(cfg, "raw") and isinstance(cfg.raw, dict))
             else None
         )
         if not isinstance(loudness_cfg, dict) or not loudness_cfg.get("normalize_inbox", False):
-            return 0.0
+            return LoudnessResult(
+                status="disabled",
+                gain_db=0.0,
+                measured_lufs=measured_lufs,
+                measured_tp=measured_tp,
+            )
 
         raw_target = loudness_cfg.get("target_lufs")
         raw_max_tp = loudness_cfg.get("max_true_peak_dbfs")
+        raw_tol = loudness_cfg.get("tolerance_lu")
+        raw_skip = loudness_cfg.get("skip_if_marked")
         target_lufs = float(-8.5 if raw_target is None else raw_target)
         max_true_peak_dbfs = float(-0.5 if raw_max_tp is None else raw_max_tp)
+        tolerance_lu = float(0.2 if raw_tol is None else raw_tol)
+        skip_if_marked = True if raw_skip is None else bool(raw_skip)
+        mp3_global_gain = bool(loudness_cfg.get("mp3_global_gain", False))
+
+        path = Path(path)
+        if skip_if_marked and is_already_normalized(
+            path,
+            target_lufs=target_lufs,
+            max_true_peak_dbfs=max_true_peak_dbfs,
+        ):
+            return LoudnessResult(
+                status="already_normalized",
+                gain_db=0.0,
+                measured_lufs=measured_lufs,
+                measured_tp=measured_tp,
+            )
 
         gain = plan_gain(
             report.get("integrated_lufs"),
             report.get("true_peak_dbfs"),
             target_lufs=target_lufs,
             max_true_peak_dbfs=max_true_peak_dbfs,
+            tolerance_lu=tolerance_lu,
         )
         if gain == 0.0:
-            return 0.0
+            return LoudnessResult(
+                status="within_tolerance",
+                gain_db=0.0,
+                measured_lufs=measured_lufs,
+                measured_tp=measured_tp,
+            )
 
-        if not apply_gain(path, gain):
-            return 0.0
+        ext = path.suffix.lower()
+        effective_gain: float
+        if ext == ".mp3":
+            if not mp3_global_gain:
+                return LoudnessResult(
+                    status="unsupported_format",
+                    gain_db=0.0,
+                    measured_lufs=measured_lufs,
+                    measured_tp=measured_tp,
+                )
+            ok, applied_db = apply_mp3_global_gain(path, gain)
+            if not ok or applied_db == 0.0:
+                return LoudnessResult(
+                    status="failed",
+                    gain_db=0.0,
+                    measured_lufs=measured_lufs,
+                    measured_tp=measured_tp,
+                )
+            effective_gain = applied_db
+        else:
+            if not apply_gain(path, gain):
+                status = "unsupported_format" if ext not in (".wav", ".aif", ".aiff", ".flac") else "failed"
+                return LoudnessResult(
+                    status=status,
+                    gain_db=0.0,
+                    measured_lufs=measured_lufs,
+                    measured_tp=measured_tp,
+                )
+            effective_gain = gain
 
-        if report.get("integrated_lufs") is not None:
-            report["integrated_lufs"] = round(float(report["integrated_lufs"]) + gain, 2)
-        if report.get("true_peak_dbfs") is not None:
-            report["true_peak_dbfs"] = round(float(report["true_peak_dbfs"]) + gain, 2)
-        report["gain_applied_db"] = gain
-        return gain
+        final_lufs = round(measured_lufs + effective_gain, 2) if measured_lufs is not None else None
+        final_tp = round(measured_tp + effective_gain, 2) if measured_tp is not None else None
+        if final_lufs is not None:
+            report["integrated_lufs"] = final_lufs
+        if final_tp is not None:
+            report["true_peak_dbfs"] = final_tp
+        report["gain_applied_db"] = effective_gain
+        report["norm_target_lufs"] = target_lufs
+        report["norm_max_true_peak_dbfs"] = max_true_peak_dbfs
+        report["normalization_status"] = "applied"
+        return LoudnessResult(
+            status="applied",
+            gain_db=effective_gain,
+            measured_lufs=measured_lufs,
+            measured_tp=measured_tp,
+            final_lufs=final_lufs,
+            final_tp=final_tp,
+        )
     except Exception as e:
         log.warning("Fehler bei der Normalisierung von %s: %s", path, e)
-        return 0.0
+        return LoudnessResult(status="failed", gain_db=0.0)
+
+
+def normalize_inbox_file(path: Path, report: dict | None, cfg: Config) -> float:
+    """Normalisiert eine frisch geladene Inbox-Datei nach cfg.raw["loudness"] und aktualisiert report.
+
+    Delegiert an normalize_inbox_file_result(path, report, cfg). Wirft nie.
+    """
+    return normalize_inbox_file_result(path, report, cfg).gain_db

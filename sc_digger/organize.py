@@ -80,6 +80,9 @@ _LOUDNESS_TAG_KEYS = (
     "REPLAYGAIN_TRACK_PEAK",
     "SCDIGGER_LUFS",
     "SCDIGGER_LRA",
+    "SCDIGGER_NORM_TARGET",
+    "SCDIGGER_NORM_TP_LIMIT",
+    "SCDIGGER_GAIN_DB",
 )
 
 # Metadaten-Schlüssel der Energie-Stufe (1..5):
@@ -132,6 +135,16 @@ def loudness_tag_values(report: dict | None) -> dict[str, str]:
     lra = _finite(report.get("loudness_range_lu"))
     if lra is not None:
         out["SCDIGGER_LRA"] = f"{lra:.1f}"
+
+    gain_applied = _finite(report.get("gain_applied_db"))
+    if gain_applied is not None:
+        out["SCDIGGER_GAIN_DB"] = f"{gain_applied:.2f}"
+        norm_target = _finite(report.get("norm_target_lufs"))
+        if norm_target is not None:
+            out["SCDIGGER_NORM_TARGET"] = f"{norm_target:.1f}"
+        norm_tp_limit = _finite(report.get("norm_max_true_peak_dbfs"))
+        if norm_tp_limit is not None:
+            out["SCDIGGER_NORM_TP_LIMIT"] = f"{norm_tp_limit:.1f}"
 
     return out
 
