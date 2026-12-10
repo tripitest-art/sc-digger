@@ -37,7 +37,7 @@ from .audit import run_audit
 from .cleanup import audit_inbox_duplicates, format_duplicate_report, move_duplicates
 from .cloud import download_cloud
 from .collection import Collection, open_collection
-from .cues import write_breakdown_tag, write_drop_tag, write_first_kick_tag
+from .cues import write_breakdown_tag, write_cue_tags, write_drop_tag, write_first_kick_tag
 from .db import TrackDB
 from .diskguard import check_disk
 from .embeddings import backfill_embedding_jobs, enqueue_embedding_job
@@ -51,7 +51,7 @@ from .phrase import quantize_to_phrase
 from .quality import convert_wav_to_flac
 from .redact import install_redacting_logging, redact
 from .output import (DigestMessage, State, TelegramError, build_digest, build_digest_messages, build_export_txt, download_native,
-                     finalize_quality, find_in_inbox, send_digest, send_scout_digest, send_scout_error, send_telegram,
+                     finalize_quality, find_in_inbox, inbox_track_ids, send_digest, send_scout_digest, send_scout_error, send_telegram,
                      send_telegram_document)
 from .pipeline import (classify_download, dedupe, estimate_bpm, filter_bpm, filter_sets,
                        genre_relevant, mark_sets, score_tracks)
@@ -72,10 +72,21 @@ from .stats import calculate_stats, format_stats, render_stats_chart, send_weekl
 from .taste import run_taste
 from .structure import (
     analyze_structure,
+    analyze_track_structure,
     calculate_breakdown_ratio,
     find_drop_start,
     find_first_kick,
 )
+
+# Originalreferenzen für Fast-Paths (Single-Decode, Batch-Cue-Write, 1×-Inbox-Scan),
+# ohne Test-Monkeypatches auf den einzelnen Funktionen zu umgehen.
+_ORIG_FIND_IN_INBOX = find_in_inbox
+_ORIG_FIND_FIRST_KICK = find_first_kick
+_ORIG_ANALYZE_STRUCTURE = analyze_structure
+_ORIG_WRITE_FIRST_KICK_TAG = write_first_kick_tag
+_ORIG_WRITE_DROP_TAG = write_drop_tag
+_ORIG_WRITE_BREAKDOWN_TAG = write_breakdown_tag
+_ORIG_SEND_DIGEST = send_digest
 
 log = logging.getLogger("sc_digger")
 
@@ -106,12 +117,21 @@ def record_outcomes(state: State, tracks: list[Track]) -> None:
     """Schreibt das Ergebnis des Laufs in die State-DB: abgelehnte Tracks in die Quarantäne
     (`rejected`, mit Grund), alle anderen in `seen`. Abgelehnte kommen bewusst nicht nach `seen`,
     damit der nächste Lauf sie erneut prüft und `/retry` sie freigeben kann."""
+    seen_tracks: list[Track] = []
+    rejected_items: list[tuple[Track, str]] = []
     for t in tracks:
         reason = _rejection_reason(t)
         if reason:
-            state.mark_rejected(t, reason=reason)
+            rejected_items.append((t, reason))
         else:
-            state.mark_one(t)
+            seen_tracks.append(t)
+    if hasattr(state, "record_batch"):
+        state.record_batch(seen_tracks, rejected_items)
+        return
+    for t, reason in rejected_items:
+        state.mark_rejected(t, reason=reason)
+    for t in seen_tracks:
+        state.mark_one(t)
 
 
 def process(tracks: list[Track], cfg: Config, *, dry_run: bool,
@@ -143,11 +163,18 @@ def process(tracks: list[Track], cfg: Config, *, dry_run: bool,
     if not token and any(t.download_kind == DownloadKind.NATIVE for t in fresh):
         log.info("SOUNDCLOUD_AUTH_TOKEN fehlt: native Downloads werden nur verlinkt, nicht geladen")
     retry_q: RetryQueue | None = None
+    existing_inbox_ids = inbox_track_ids(inbox) if find_in_inbox is _ORIG_FIND_IN_INBOX else None
     try:
         for t in fresh:
-            if t.download_kind in (DownloadKind.NATIVE, DownloadKind.CLOUD) and find_in_inbox(inbox, t.id):
-                log.info("Schon in der Inbox, nicht erneut geladen: %s", t.title)
-                continue
+            if t.download_kind in (DownloadKind.NATIVE, DownloadKind.CLOUD):
+                already_present = (
+                    (t.id in existing_inbox_ids)
+                    if existing_inbox_ids is not None
+                    else bool(find_in_inbox(inbox, t.id))
+                )
+                if already_present:
+                    log.info("Schon in der Inbox, nicht erneut geladen: %s", t.title)
+                    continue
             if t.download_kind == DownloadKind.NATIVE:
                 path = download_native(t, inbox, token)
                 if token:
@@ -164,7 +191,9 @@ def process(tracks: list[Track], cfg: Config, *, dry_run: bool,
                 continue
             if not path:
                 continue
-            finish_file(t, path, inbox, cfg)
+            final_path = finish_file(t, path, inbox, cfg)
+            if final_path is not None and existing_inbox_ids is not None:
+                existing_inbox_ids.add(t.id)
     finally:
         if retry_q:
             retry_q.close()
@@ -204,7 +233,7 @@ def record_nachbearbeitung(cfg: Config, tracks: list[Track], *, no_telegram: boo
     db_path = (raw.get("state") or {}).get("db_path")
     if not db_path:
         return
-    verarbeitet = [t for t in tracks if t.quality_report is not None]
+    verarbeitet = [t for t in tracks if t.quality_report is not None or t.problems]
     if not verarbeitet:
         return
     betroffen = [t for t in verarbeitet if t.problems]
@@ -293,11 +322,6 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
             t.notes.append(f"Audio-Analyse fehlgeschlagen: {e}")
             _nachbearbeitung_fehler(t, "Audio-Analyse", e)
 
-    # Analyse-Konfidenzen für die Track-DB (None, wenn Analyse nicht lief oder fehlschlug)
-    bpm_confidence: float | None = analysis.get("bpm_confidence") if org.get("detect_bpm", True) and 'analysis' in dir() and 'analysis' in locals() else None  # type: ignore
-    key_confidence: float | None = analysis.get("key_confidence") if org.get("detect_key", True) and 'analysis' in dir() and 'analysis' in locals() else None  # type: ignore
-    key_margin: float | None = analysis.get("key_margin") if org.get("detect_key", True) and 'analysis' in dir() and 'analysis' in locals() else None  # type: ignore
-
     # ID3-Tags schreiben
     if org.get("write_tags", True):
         comment = f"Score: {t.percentile:.0f}p" if t.percentile else ""
@@ -308,7 +332,7 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
         if audio_bpm and t.bpm and abs(t.bpm - audio_bpm) > 1.0:
             comment += f" | BPM: {t.bpm:.0f} (Audio roh {audio_bpm:.1f})"
         try:
-            write_tags(
+            tag_ok = write_tags(
                 path, artist=t.artist, title=t.title, bpm=t.bpm, key_name=t.key_name,
                 genre=t.genre or org.get("default_genre", "Schranz"),
                 comment=comment.strip(" |"), url=t.url,
@@ -316,6 +340,10 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
                 key_camelot=t.key_camelot, text_bpm=t.text_bpm, energy=energy,
                 padding_kb=float(org.get("write_tags_padding_kb", 4)),
             )
+            if tag_ok is False:
+                t.notes.append("Tagging fehlgeschlagen")
+                _problem(t, "Tagging")
+                log.warning("Nachbearbeitung Tagging fehlgeschlagen für %s", t.title)
         except Exception as e:
             t.notes.append(f"Tagging fehlgeschlagen: {e}")
             _nachbearbeitung_fehler(t, "Tagging", e)
@@ -323,8 +351,14 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
     # Strukturanalyse & Cue-Tags
     if org.get("write_tags", True):
         try:
-            first_kick = find_first_kick(path)
-            segments = analyze_structure(path)
+            if (
+                find_first_kick is _ORIG_FIND_FIRST_KICK
+                and analyze_structure is _ORIG_ANALYZE_STRUCTURE
+            ):
+                first_kick, segments = analyze_track_structure(path)
+            else:
+                first_kick = find_first_kick(path)
+                segments = analyze_structure(path)
             t.breakdown_ratio = calculate_breakdown_ratio(segments) if segments else None
             phrase_align = bool((cfg.raw.get("rekordbox") or {}).get("cues_phrase_align", True))
             drop_s = find_drop_start(segments, bpm=t.bpm, first_kick_s=first_kick, phrase_align=phrase_align)
@@ -336,12 +370,28 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
                 if phrase_align and t.bpm is not None and t.bpm > 0 and first_kick is not None:
                     breakdown_s = quantize_to_phrase(breakdown_s, first_kick, t.bpm)
 
-            if first_kick is not None:
-                write_first_kick_tag(path, first_kick)
-            if drop_s is not None:
-                write_drop_tag(path, drop_s)
-            if breakdown_s is not None:
-                write_breakdown_tag(path, breakdown_s)
+            if (
+                write_first_kick_tag is _ORIG_WRITE_FIRST_KICK_TAG
+                and write_drop_tag is _ORIG_WRITE_DROP_TAG
+                and write_breakdown_tag is _ORIG_WRITE_BREAKDOWN_TAG
+            ):
+                if first_kick is not None or drop_s is not None or breakdown_s is not None:
+                    if not write_cue_tags(
+                        path,
+                        first_kick_s=first_kick,
+                        drop_s=drop_s,
+                        breakdown_s=breakdown_s,
+                    ):
+                        t.notes.append("Cue-Tagging fehlgeschlagen")
+                        _problem(t, "Strukturanalyse")
+                        log.warning("Nachbearbeitung Cue-Tagging fehlgeschlagen für %s", t.title)
+            else:
+                if first_kick is not None:
+                    write_first_kick_tag(path, first_kick)
+                if drop_s is not None:
+                    write_drop_tag(path, drop_s)
+                if breakdown_s is not None:
+                    write_breakdown_tag(path, breakdown_s)
         except Exception as e:
             t.notes.append(f"Strukturanalyse fehlgeschlagen: {e}")
             _nachbearbeitung_fehler(t, "Strukturanalyse", e)
@@ -390,6 +440,8 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
                 quality_status=q_status,
                 breakdown_ratio=t.breakdown_ratio,
                 energy=energy,
+                fingerprint=t.fingerprint,
+                fingerprint_duration=t.fingerprint_duration,
             )
             with TrackDB(track_db_path) as db:
                 stored = db.upsert_track(rec)
@@ -514,11 +566,15 @@ def run_intake(cfg: Config, *, dry_run: bool = False) -> list[str]:
 def deliver(header: str, fresh: list[Track], dupes: list[Track], cfg: Config,
             *, dry_run: bool, no_telegram: bool, show_all: bool = False,
             export_name: str = "sc-digger", chat_id: str | None = None,
-            footer: str | None = None) -> None:
+            footer: str | None = None,
+            on_sent: Callable[[list[int]], None] | None = None) -> None:
     """Digest als Chat-Nachrichten + Export-Datei (Anhang) für das Download-Tool."""
     max_items = None if show_all else cfg["telegram"]["max_items_per_digest"]
     buttons = bool(cfg["telegram"].get("feedback_buttons", True))
-    messages = build_digest_messages(fresh, max_items, header=header, numbered=buttons)
+    messages = build_digest_messages(
+        fresh, max_items, header=header, numbered=buttons,
+        cfg=cfg, persist_items=not dry_run,
+    )
     if dupes and messages:
         messages[-1].text += f"\n<i>{len(dupes)} bereits in deiner Sammlung (übersprungen)</i>"
     if footer:
@@ -538,7 +594,10 @@ def deliver(header: str, fresh: list[Track], dupes: list[Track], cfg: Config,
         if fresh:
             print(f"(Export-Datei mit {len(fresh)} Tracks würde als Anhang gesendet)")
         return
-    send_digest(cfg, messages, chat_id=chat_id, buttons=buttons)
+    if on_sent is not None and send_digest is _ORIG_SEND_DIGEST:
+        send_digest(cfg, messages, chat_id=chat_id, buttons=buttons, on_sent=on_sent)
+    else:
+        send_digest(cfg, messages, chat_id=chat_id, buttons=buttons)
     if fresh:
         ts = datetime.now(ZoneInfo("Europe/Berlin"))
         slug = re.sub(r"[^a-z0-9]+", "-", export_name.lower()).strip("-")[:40] or "export"
@@ -1029,6 +1088,7 @@ def snapshot_tracks(cfg: Config, tracks: list[Track], *, dry_run: bool = False,
 
 def _discover(cfg: Config, dry_run: bool, no_telegram: bool) -> int:
     """Führt die Discovery aus und gibt die Zahl der Rohtreffer (vor Filtern) zurück."""
+    t_start = time.monotonic()
     sc, s = SoundCloudClient(), cfg["search"]
     retry_lines: list[str] = []
     intake_lines: list[str] = []
@@ -1065,18 +1125,23 @@ def _discover(cfg: Config, dry_run: bool, no_telegram: bool) -> int:
             footer_parts.append(sf)
         footer = "\n".join(footer_parts) if footer_parts else None
 
+        # Bereits erfolgreich zugestellte Digest-Chunks sofort im State sichern, damit ein Abbruch
+        # bei Nachricht 3/4 oder beim Export-Anhang keine doppelten Digest-Nachrichten erzeugt.
+        by_id = {t.id: t for t in fresh}
+        on_sent = (
+            (lambda ids: record_outcomes(state, [by_id[i] for i in ids if i in by_id]))
+            if not dry_run
+            else None
+        )
         deliver(f"sc-digger – {len(fresh)} neue Treffer", fresh, dupes, cfg,
                 dry_run=dry_run, no_telegram=no_telegram, export_name="Täglicher Digest",
-                footer=footer)
+                footer=footer, on_sent=on_sent)
         if not dry_run:
             try:
                 record_exploration_stats(cfg, d.exploration_used, fresh)
             except Exception:
                 log.exception("Exploration-Statistik fehlgeschlagen")
-            # Erst nach erfolgreichem Versand markieren: bei Fehler in send_telegram
-            # werden Tracks beim nächsten Lauf erneut gemeldet statt verloren zu gehen.
-            # Abgelehnte Downloads kommen in die Quarantäne statt in seen – sonst wären
-            # sie nach einer fehlerhaften Qualitätsprüfung dauerhaft stumm verloren.
+            # Restliche (z. B. über max_items hinausgehende oder unnummerierte) Tracks sichern.
             record_outcomes(state, fresh)
     if not dry_run:
         write_rekordbox_xml_logged(cfg, no_telegram=no_telegram)
@@ -1088,6 +1153,14 @@ def _discover(cfg: Config, dry_run: bool, no_telegram: bool) -> int:
             send_weekly_digest(cfg, dry_run=dry_run, no_telegram=no_telegram)
         except Exception:
             log.exception("Sonntags-Digest fehlgeschlagen")
+    log.info(
+        "Discovery abgeschlossen in %.1fs (roh=%d, neu=%d, dupes=%d, probleme=%d)",
+        time.monotonic() - t_start,
+        raw_found,
+        len(fresh),
+        len(dupes),
+        sum(1 for t in fresh if t.problems),
+    )
     return raw_found
 
 
