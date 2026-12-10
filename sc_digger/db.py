@@ -79,10 +79,12 @@ class TrackDB:
         # die übrigen Abfragen sehen weiterhin alle Profile.
         self.profile_id = profile_id
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(str(self.path))
+        # Wartezeit wie State/RetryQueue/Health: Bot, Web, Cron und GPU-Worker teilen sich tracks.sqlite.
+        self.db = sqlite3.connect(str(self.path), timeout=30.0)
         self.db.row_factory = sqlite3.Row
         # WAL-Modus für sicheren gleichzeitigen Lese-/Schreibzugriff (Achtung: nicht auf NFS!)
         self.db.execute("PRAGMA journal_mode=WAL;")
+        self.db.execute("PRAGMA busy_timeout=30000;")
         self.db.execute("PRAGMA foreign_keys=ON;")
         _apply_migrations(self.db)
 
@@ -1047,38 +1049,67 @@ class TrackDB:
         jetzt (UTC). Objekte ohne sc_id / id werden ignoriert. Liefert die Zahl neu
         gespeicherter Snapshots.
         """
+        if not tracks:
+            return 0
         if recorded_at is None:
             recorded_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         day = recorded_at[:10]
-        stored = 0
+        try:
+            next_day = (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+        except ValueError:
+            next_day = None
+
+        if next_day is not None:
+            existing_rows = self.db.execute(
+                "SELECT DISTINCT sc_id FROM track_snapshots "
+                "WHERE recorded_at >= ? AND recorded_at < ?",
+                (day, next_day),
+            ).fetchall()
+        else:
+            existing_rows = self.db.execute(
+                "SELECT DISTINCT sc_id FROM track_snapshots WHERE date(recorded_at) = ?",
+                (day,),
+            ).fetchall()
+        seen_today: set[int] = {int(r["sc_id"]) for r in existing_rows}
+
+        to_insert: list[tuple[Any, ...]] = []
         for t in tracks:
             sc_id = getattr(t, "sc_id", None)
             if sc_id is None:
                 sc_id = getattr(t, "id", None)
             if sc_id is None:
                 continue
-            exists = self.db.execute(
-                "SELECT 1 FROM track_snapshots "
-                "WHERE sc_id = ? AND date(recorded_at) = ? LIMIT 1",
-                (int(sc_id), day),
-            ).fetchone()
-            if exists is not None:
+            sc_id_int = int(sc_id)
+            if sc_id_int in seen_today:
                 continue
+            seen_today.add(sc_id_int)
             artist = getattr(t, "artist", None) or ""
             title = getattr(t, "title", None)
-            self.record_track_snapshot(
-                sc_id=int(sc_id),
-                artist=str(artist),
-                title=title,
-                plays=int(getattr(t, "plays", 0) or 0),
-                likes=int(getattr(t, "likes", 0) or 0),
-                reposts=int(getattr(t, "reposts", 0) or 0),
-                comments=int(getattr(t, "comments", 0) or 0),
-                recorded_at=recorded_at,
-                tags=list(getattr(t, "tags", None) or []),
+            tags = list(getattr(t, "tags", None) or [])
+            tags_json = json.dumps(tags, ensure_ascii=False) if tags else None
+            to_insert.append((
+                sc_id_int,
+                str(artist),
+                title,
+                int(getattr(t, "plays", 0) or 0),
+                int(getattr(t, "likes", 0) or 0),
+                int(getattr(t, "reposts", 0) or 0),
+                int(getattr(t, "comments", 0) or 0),
+                recorded_at,
+                tags_json,
+            ))
+
+        if to_insert:
+            self.db.executemany(
+                """
+                INSERT INTO track_snapshots
+                    (sc_id, artist, title, plays, likes, reposts, comments, recorded_at, tags)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                to_insert,
             )
-            stored += 1
-        return stored
+            self.db.commit()
+        return len(to_insert)
 
     def list_tracks(
         self,
@@ -1316,6 +1347,8 @@ def enqueue_cue_job(db: TrackDB, track: TrackRecord, *, cfg: Any | None = None) 
 
     Payload: ``{"track_id", "path", "format"}``. Ohne ``track.id`` gibt es nichts
     einzureihen (der Track liegt dann noch nicht in der DB) – Rückgabe ``None``.
+    Gibt es bereits einen anstehenden oder laufenden Cue-Job für diesen Track, wird
+    dieser zurückgegeben (idempotent, kein Duplikat-Job).
     DB-Fehler werden nicht geschluckt: der Aufrufer entscheidet, ob sie den Lauf
     betreffen (Goldene Regel 7).
 
@@ -1324,6 +1357,9 @@ def enqueue_cue_job(db: TrackDB, track: TrackRecord, *, cfg: Any | None = None) 
     """
     if track.id is None:
         return None
+    active = db.find_active_job(JobType.CUES, track.id)
+    if active is not None:
+        return active
     payload = {"track_id": track.id, "path": track.path, "format": track.format}
     job = db.enqueue_job(track.id, JobType.CUES, payload=payload)
     request_wake_after_enqueue(cfg)

@@ -620,12 +620,18 @@ class TestExportEdgeCases:
         with TrackDB(db_path) as db:
             rec = db.upsert_track(TrackRecord(path="/music/inbox/t.wav", mtime=1.0, size=100, status=TrackStatus.INBOX))
             job_id = db.enqueue_job(rec.id, "cues")
-            ok = cues.apply_cue_result(
+            ok_nan_cue = cues.apply_cue_result(
                 db,
                 job_id,
-                {"cues": [{"name": "Drop", "start": float("nan")}], "breakdown_ratio": float("nan")},
+                {"cues": [{"name": "Drop", "time": 32.0, "confidence": float("nan")}], "breakdown_ratio": 0.2},
             )
-            assert ok is False
+            assert ok_nan_cue is False
+            ok_nan_ratio = cues.apply_cue_result(
+                db,
+                job_id,
+                {"cues": [{"name": "Drop", "time": 32.0}], "breakdown_ratio": float("nan")},
+            )
+            assert ok_nan_ratio is False
 
     def test_dj_export_write_m3u8_sanitizes_newlines_in_metadata(self, tmp_path):
         """Zeilenumbrüche in Artist/Titel dürfen in dj_export._write_m3u8 keine M3U-Zeilen injizieren."""

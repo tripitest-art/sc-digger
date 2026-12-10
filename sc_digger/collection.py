@@ -359,6 +359,9 @@ def open_collection(cfg: Config) -> Collection:
         log.warning("Track-DB nicht lesbar (%s), Sammlung wird vom Dateisystem gelesen", e)
         return Collection(folder)
     try:
-        return Collection(folder, db=db, match_overrides=db.list_match_overrides())
+        coll = Collection(folder, db=db, match_overrides=db.list_match_overrides())
+        # Geschlossenes DB-Handle nicht am Objekt hängen lassen (sonst crasht ein späteres reload()).
+        coll.db = None
+        return coll
     finally:
         db.close()

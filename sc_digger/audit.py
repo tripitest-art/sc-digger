@@ -102,6 +102,8 @@ class AuditSummary:
     # Pfade von Inbox-Zeilen, deren Datei auf der Platte fehlt. Der Audit meldet sie nur;
     # er ändert weder Zeile noch Datei (Goldene Regel 4).
     inbox_missing: list[str] = field(default_factory=list)
+    # Pfade von Audio-Dateien in der Inbox ohne Zeile in der Track-DB (read-only).
+    inbox_unregistered: list[str] = field(default_factory=list)
 
 
 # ================================================================= Tag-Inspektion
@@ -561,6 +563,23 @@ def generate_html_report(summary: AuditSummary, target_dir: str | Path) -> str:
             '<p class="subtitle">🗂️ Inbox-Zeilen ohne Datei: 0 — jede Inbox-Zeile hat ihre Datei</p>'
         )
 
+    # Inbox-Dateien ohne DB-Zeile: eigener Block, auch bei 0 — Gegenrichtung zu inbox_missing.
+    if summary.inbox_unregistered:
+        eintraege_unreg = "".join(
+            f"<li><code>{html.escape(p)}</code></li>" for p in summary.inbox_unregistered
+        )
+        inbox_unregistered_html = (
+            '<div class="warnung"><strong>🗂️ Inbox-Dateien ohne Zeile: '
+            f"{len(summary.inbox_unregistered)}</strong><br>"
+            "Diese Dateien in der Inbox haben keine Zeile in der Track-DB. Es wird nichts "
+            "geändert: keine Zeile angelegt, keine Datei angefasst (Goldene Regel 4)."
+            f"<ul>{eintraege_unreg}</ul></div>"
+        )
+    else:
+        inbox_unregistered_html = (
+            '<p class="subtitle">🗂️ Inbox-Dateien ohne Zeile: 0</p>'
+        )
+
     return f"""<!DOCTYPE html>
 <html lang="de">
 <head>
@@ -662,6 +681,7 @@ def generate_html_report(summary: AuditSummary, target_dir: str | Path) -> str:
   <p class="subtitle">Pfad: <code>{html.escape(folder_str)}</code> | Dauer: {summary.duration_sec:.1f} s</p>
   {warnung_html}
   {inbox_html}
+  {inbox_unregistered_html}
 
   <div class="grid">
     <div class="stat-card">
@@ -766,6 +786,35 @@ def find_missing_inbox_tracks(db: TrackDB) -> list[TrackRecord]:
         for rec in db.list_tracks(status=TrackStatus.INBOX)
         if not Path(rec.path).is_file()
     ]
+
+
+def find_unregistered_inbox_files(db: TrackDB, inbox_dir: str | Path) -> list[str]:
+    """Audio-Dateien unter inbox_dir, für die tracks keine Zeile hat.
+
+    - rekursiv; Endungen aus AUDIO_EXTENSIONS (audit.py:55), Groß-/Kleinschreibung egal
+    - Unterordner, deren Name mit '_' beginnt (_rejected, _eingang, …), werden übersprungen
+    - Vergleich über aufgelöste absolute Pfade (Path.resolve) gegen alle tracks.path
+    - Rückgabe: sortierte Liste der absoluten Pfade als Strings
+    - Fehlt inbox_dir oder ist sie kein Verzeichnis: leere Liste
+    - Rein lesend: weder Zeilen noch Dateien werden geändert (Goldene Regel 4)
+    """
+    if not inbox_dir:
+        return []
+    root = Path(inbox_dir)
+    if not root.is_dir():
+        return []
+
+    bekannte = {str(Path(rec.path).resolve()) for rec in db.list_tracks()}
+    unregistriert: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not d.startswith("_")]
+        for name in filenames:
+            p = Path(dirpath) / name
+            if p.suffix.lower() in AUDIO_EXTENSIONS:
+                resolved = str(p.resolve())
+                if resolved not in bekannte:
+                    unregistriert.append(resolved)
+    return sorted(unregistriert)
 
 
 def mark_adopted_tracks(
@@ -1147,6 +1196,15 @@ def run_audit(
         # Inbox-Zeilen ohne Datei: nur ermitteln und melden, nichts markieren oder löschen.
         summary.inbox_missing = [rec.path for rec in find_missing_inbox_tracks(db)]
 
+        # Inbox-Dateien ohne DB-Zeile: nur ermitteln und melden, solange inbox_dir existiert.
+        inbox_dir: str | None = None
+        try:
+            inbox_dir = cfg["download"]["inbox_dir"]
+        except (KeyError, TypeError):
+            inbox_dir = None
+        if inbox_dir and Path(inbox_dir).is_dir():
+            summary.inbox_unregistered = find_unregistered_inbox_files(db, inbox_dir)
+
         if export_xml_path:
             coll_dir: str | None = None
             try:
@@ -1236,6 +1294,11 @@ def run_audit(
     print(f"\n🗂️  INBOX-ZEILEN OHNE DATEI: {len(summary.inbox_missing)}")
     for missing_path in summary.inbox_missing:
         print(f" - {missing_path}")
+
+    # Inbox-Dateien ohne DB-Zeile: nur melden, nichts anlegen oder verschieben (Goldene Regel 4)
+    print(f"\n🗂️  INBOX-DATEIEN OHNE ZEILE: {len(summary.inbox_unregistered)}")
+    for unregistered_path in summary.inbox_unregistered:
+        print(f" - {unregistered_path}")
 
     # HTML-Report speichern, falls Pfad angegeben
     if report_path:

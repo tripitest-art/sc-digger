@@ -448,6 +448,20 @@ def apply_cue_result(
         log.warning("Cue-Ergebnis für Job %s ist kein Objekt (%s)", job_id, type(result).__name__)
         return False
 
+    raw_cues = result.get("cues")
+    cues_value = [
+        entry
+        for entry in (raw_cues if isinstance(raw_cues, list) else [])
+        if isinstance(entry, dict)
+        and isinstance(entry.get("time"), (int, float))
+        and not isinstance(entry.get("time"), bool)
+        and math.isfinite(entry["time"])
+        and entry["time"] > 0.0
+    ]
+    if not cues_value:
+        log.warning("Cue-Ergebnis für Job %s ohne verwertbare Cues, nicht übernommen", job_id)
+        return False
+
     try:
         job = db.get_job_by_id(int(job_id))
         if job is None:
@@ -458,26 +472,20 @@ def apply_cue_result(
             log.warning("Track %s zu Cue-Job %s nicht gefunden", job.track_id, job_id)
             return False
 
-        cues_value = result.get("cues")
-        rb_cues = (
-            json.dumps(cues_value, ensure_ascii=False, allow_nan=False)
-            if cues_value is not None
-            else None
-        )
+        rb_cues = json.dumps(cues_value, ensure_ascii=False, allow_nan=False)
         breakdown_ratio = result.get("breakdown_ratio")
         if breakdown_ratio is not None:
             breakdown_ratio = float(breakdown_ratio)
             if not math.isfinite(breakdown_ratio):
                 raise ValueError(f"Ungültiges breakdown_ratio: {breakdown_ratio!r}")
 
-        if rb_cues is not None or breakdown_ratio is not None:
-            db.upsert_track(TrackRecord(
-                path=track.path,
-                mtime=track.mtime,
-                size=track.size,
-                rb_cues=rb_cues,
-                breakdown_ratio=breakdown_ratio,
-            ))
+        db.upsert_track(TrackRecord(
+            path=track.path,
+            mtime=track.mtime,
+            size=track.size,
+            rb_cues=rb_cues,
+            breakdown_ratio=breakdown_ratio,
+        ))
     except Exception as e:
         log.warning("Cue-Ergebnis für Job %s nicht übernommen: %s", job_id, e)
         return False
