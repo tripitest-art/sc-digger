@@ -4,7 +4,9 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+import stat
 import struct
+from typing import BinaryIO
 import uuid
 
 import numpy as np
@@ -15,6 +17,9 @@ from sc_digger.models import Config
 log = logging.getLogger(__name__)
 
 SUBFORMAT_PCM = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
+# Streaming-Größen für den 1-GB-RAM-Server: Dateien werden blockweise statt komplett im RAM verarbeitet.
+_COPY_CHUNK_BYTES = 64 * 1024
+_GAIN_CHUNK_FRAMES = 65536
 
 
 def plan_gain(
@@ -64,9 +69,92 @@ def _tpdf_dither(shape: tuple[int, ...] | int) -> np.ndarray:
     return np.random.uniform(-0.5, 0.5, size=shape) + np.random.uniform(-0.5, 0.5, size=shape)
 
 
-def _apply_gain_wav(raw: bytes, factor: float) -> bytes | None:
-    """WAV-PCM: Nur Audiodaten im data-Chunk ersetzen, alle Chunks unverändert lassen."""
-    if len(raw) < 12 or raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+def _copy_bytes(src: BinaryIO, dst: BinaryIO, length: int) -> None:
+    """Kopiert genau length Bytes blockweise von src nach dst."""
+    remaining = length
+    while remaining > 0:
+        chunk = src.read(min(remaining, _COPY_CHUNK_BYTES))
+        if not chunk:
+            raise IOError("Unerwartetes Dateiende beim Kopieren der Audiodatei")
+        dst.write(chunk)
+        remaining -= len(chunk)
+
+
+def _scale_pcm_chunk(raw_audio: bytes, factor: float, bits: int, endian: str) -> bytes:
+    """Skaliert einen PCM-Block (16/24/32 Bit, Little- oder Big-Endian) mit TPDF-Dither."""
+    if not raw_audio:
+        return b""
+    if bits == 16:
+        dtype = f"{endian}i2"
+        samples = np.frombuffer(raw_audio, dtype=dtype).astype(np.float64)
+        scaled = samples * factor + _tpdf_dither(samples.shape)
+        clipped = np.clip(np.round(scaled), -32768, 32767).astype(dtype)
+        return clipped.tobytes()
+    if bits == 24:
+        raw_u8 = np.frombuffer(raw_audio, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
+        if endian == "<":
+            i = raw_u8[:, 0] | (raw_u8[:, 1] << 8) | (raw_u8[:, 2] << 16)
+        else:
+            i = (raw_u8[:, 0] << 16) | (raw_u8[:, 1] << 8) | raw_u8[:, 2]
+        samples = np.where(i >= 1 << 23, i - (1 << 24), i).astype(np.float64)
+        scaled = samples * factor + _tpdf_dither(samples.shape)
+        clipped = np.clip(np.round(scaled), -8388608, 8388607).astype(f"{endian}i4")
+        view = clipped.view(np.uint8).reshape(-1, 4)
+        return (view[:, :3] if endian == "<" else view[:, 1:4]).tobytes()
+    if bits == 32:
+        dtype = f"{endian}i4"
+        samples = np.frombuffer(raw_audio, dtype=dtype).astype(np.float64)
+        scaled = samples * factor + _tpdf_dither(samples.shape)
+        clipped = np.clip(np.round(scaled), -2147483648, 2147483647).astype(dtype)
+        return clipped.tobytes()
+    raise ValueError(f"Nicht unterstützte Bittiefe: {bits}")
+
+
+def _stream_replace_pcm(
+    src: BinaryIO,
+    dst: BinaryIO,
+    *,
+    file_size: int,
+    sample_start: int,
+    sample_size: int,
+    block_align: int,
+    bits: int,
+    endian: str,
+    factor: float,
+) -> bool:
+    """Streamt eine WAV-/AIFF-Datei blockweise nach dst und ersetzt nur den PCM-Bereich."""
+    src.seek(0)
+    _copy_bytes(src, dst, sample_start)
+
+    chunk_bytes = max(block_align, _GAIN_CHUNK_FRAMES * block_align)
+    remaining = sample_size
+    while remaining > 0:
+        to_read = min(remaining, chunk_bytes)
+        buf = src.read(to_read)
+        if len(buf) != to_read:
+            return False
+        new_chunk = _scale_pcm_chunk(buf, factor, bits, endian)
+        if len(new_chunk) != to_read:
+            return False
+        dst.write(new_chunk)
+        remaining -= to_read
+
+    tail_size = file_size - (sample_start + sample_size)
+    if tail_size > 0:
+        _copy_bytes(src, dst, tail_size)
+    return dst.tell() == file_size
+
+
+def _inspect_wav(src: BinaryIO, file_size: int) -> tuple[int, int, int, int] | None:
+    """Liest die RIFF/WAVE-Struktur ohne den data-Chunk in den RAM zu laden.
+
+    Rückgabe: (data_pos, data_size, block_align, bits_per_sample) oder None.
+    """
+    if file_size < 12:
+        return None
+    src.seek(0)
+    header = src.read(12)
+    if len(header) < 12 or header[:4] != b"RIFF" or header[8:12] != b"WAVE":
         return None
 
     pos = 12
@@ -74,14 +162,20 @@ def _apply_gain_wav(raw: bytes, factor: float) -> bytes | None:
     data_pos: int | None = None
     data_size: int | None = None
 
-    while pos + 8 <= len(raw):
-        cid = raw[pos : pos + 4]
-        (csize,) = struct.unpack("<I", raw[pos + 4 : pos + 8])
+    while pos + 8 <= file_size:
+        src.seek(pos)
+        chdr = src.read(8)
+        if len(chdr) < 8:
+            return None
+        cid = chdr[:4]
+        (csize,) = struct.unpack("<I", chdr[4:8])
         p_start = pos + 8
-        if p_start + csize > len(raw):
+        if p_start + csize > file_size:
             return None  # Unvollständiger Chunk
         if cid == b"fmt ":
-            fmt_payload = raw[p_start : p_start + csize]
+            if csize > 4096:
+                return None
+            fmt_payload = src.read(csize)
         elif cid == b"data":
             data_pos = p_start
             data_size = csize
@@ -90,7 +184,7 @@ def _apply_gain_wav(raw: bytes, factor: float) -> bytes | None:
     if fmt_payload is None or data_pos is None or data_size is None or len(fmt_payload) < 16:
         return None
 
-    wFormatTag, nChannels, nSamplesPerSec, nAvgBytesPerSec, nBlockAlign, wBitsPerSample = (
+    wFormatTag, nChannels, _nSamplesPerSec, _nAvgBytesPerSec, nBlockAlign, wBitsPerSample = (
         struct.unpack("<HHIIHH", fmt_payload[:16])
     )
 
@@ -116,37 +210,19 @@ def _apply_gain_wav(raw: bytes, factor: float) -> bytes | None:
     if data_size % nBlockAlign != 0:
         return None
 
-    raw_audio = raw[data_pos : data_pos + data_size]
+    return data_pos, data_size, nBlockAlign, wBitsPerSample
 
-    if wBitsPerSample == 16:
-        samples = np.frombuffer(raw_audio, dtype="<i2").astype(np.float64)
-        scaled = samples * factor + _tpdf_dither(samples.shape)
-        clipped = np.clip(np.round(scaled), -32768, 32767).astype("<i2")
-        new_audio = clipped.tobytes()
-    elif wBitsPerSample == 24:
-        raw_u8 = np.frombuffer(raw_audio, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
-        i = raw_u8[:, 0] | (raw_u8[:, 1] << 8) | (raw_u8[:, 2] << 16)
-        samples = np.where(i >= 1 << 23, i - (1 << 24), i).astype(np.float64)
-        scaled = samples * factor + _tpdf_dither(samples.shape)
-        clipped = np.clip(np.round(scaled), -8388608, 8388607).astype("<i4")
-        new_audio = clipped.view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
-    elif wBitsPerSample == 32:
-        samples = np.frombuffer(raw_audio, dtype="<i4").astype(np.float64)
-        scaled = samples * factor + _tpdf_dither(samples.shape)
-        clipped = np.clip(np.round(scaled), -2147483648, 2147483647).astype("<i4")
-        new_audio = clipped.tobytes()
-    else:
+
+def _inspect_aiff(src: BinaryIO, file_size: int) -> tuple[int, int, int, int] | None:
+    """Liest die FORM/AIFF-Struktur ohne den SSND-Chunk in den RAM zu laden.
+
+    Rückgabe: (sample_start, sample_size, block_align, sample_size_bits) oder None.
+    """
+    if file_size < 12:
         return None
-
-    if len(new_audio) != data_size:
-        return None
-
-    return raw[:data_pos] + new_audio + raw[data_pos + data_size :]
-
-
-def _apply_gain_aiff(raw: bytes, factor: float) -> bytes | None:
-    """AIFF-PCM: Nur Audiodaten im SSND-Chunk ersetzen, alle Chunks unverändert lassen."""
-    if len(raw) < 12 or raw[:4] != b"FORM" or raw[8:12] != b"AIFF":
+    src.seek(0)
+    header = src.read(12)
+    if len(header) < 12 or header[:4] != b"FORM" or header[8:12] != b"AIFF":
         return None
 
     pos = 12
@@ -154,14 +230,20 @@ def _apply_gain_aiff(raw: bytes, factor: float) -> bytes | None:
     ssnd_pos: int | None = None
     ssnd_size: int | None = None
 
-    while pos + 8 <= len(raw):
-        cid = raw[pos : pos + 4]
-        (csize,) = struct.unpack(">I", raw[pos + 4 : pos + 8])
+    while pos + 8 <= file_size:
+        src.seek(pos)
+        chdr = src.read(8)
+        if len(chdr) < 8:
+            return None
+        cid = chdr[:4]
+        (csize,) = struct.unpack(">I", chdr[4:8])
         p_start = pos + 8
-        if p_start + csize > len(raw):
+        if p_start + csize > file_size:
             return None
         if cid == b"COMM":
-            comm_payload = raw[p_start : p_start + csize]
+            if csize > 4096:
+                return None
+            comm_payload = src.read(csize)
         elif cid == b"SSND":
             ssnd_pos = p_start
             ssnd_size = csize
@@ -172,11 +254,15 @@ def _apply_gain_aiff(raw: bytes, factor: float) -> bytes | None:
     if len(comm_payload) < 8 or ssnd_size < 8:
         return None
 
-    numChannels, numSampleFrames, sampleSize = struct.unpack(">hIh", comm_payload[:8])
+    numChannels, _numSampleFrames, sampleSize = struct.unpack(">hIh", comm_payload[:8])
     if sampleSize not in (16, 24, 32):
         return None
 
-    offset, blockSize = struct.unpack(">II", raw[ssnd_pos : ssnd_pos + 8])
+    src.seek(ssnd_pos)
+    ssnd_hdr = src.read(8)
+    if len(ssnd_hdr) < 8:
+        return None
+    offset, _blockSize = struct.unpack(">II", ssnd_hdr)
     sample_start = ssnd_pos + 8 + offset
     sample_size = ssnd_size - 8 - offset
 
@@ -188,36 +274,11 @@ def _apply_gain_aiff(raw: bytes, factor: float) -> bytes | None:
     if block_align == 0 or sample_size % block_align != 0:
         return None
 
-    raw_audio = raw[sample_start : sample_start + sample_size]
-
-    if sampleSize == 16:
-        samples = np.frombuffer(raw_audio, dtype=">i2").astype(np.float64)
-        scaled = samples * factor + _tpdf_dither(samples.shape)
-        clipped = np.clip(np.round(scaled), -32768, 32767).astype(">i2")
-        new_audio = clipped.tobytes()
-    elif sampleSize == 24:
-        raw_u8 = np.frombuffer(raw_audio, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
-        i = (raw_u8[:, 0] << 16) | (raw_u8[:, 1] << 8) | raw_u8[:, 2]
-        samples = np.where(i >= 1 << 23, i - (1 << 24), i).astype(np.float64)
-        scaled = samples * factor + _tpdf_dither(samples.shape)
-        clipped = np.clip(np.round(scaled), -8388608, 8388607).astype(">i4")
-        new_audio = clipped.view(np.uint8).reshape(-1, 4)[:, 1:4].tobytes()
-    elif sampleSize == 32:
-        samples = np.frombuffer(raw_audio, dtype=">i4").astype(np.float64)
-        scaled = samples * factor + _tpdf_dither(samples.shape)
-        clipped = np.clip(np.round(scaled), -2147483648, 2147483647).astype(">i4")
-        new_audio = clipped.tobytes()
-    else:
-        return None
-
-    if len(new_audio) != sample_size:
-        return None
-
-    return raw[:sample_start] + new_audio + raw[sample_start + sample_size :]
+    return sample_start, sample_size, block_align, sampleSize
 
 
 def _parse_flac_blocks(data: bytes) -> tuple[list[tuple[int, bytes]], int]:
-    """Liest die Metadaten-Blöcke einer FLAC-Datei ein."""
+    """Liest die Metadaten-Blöcke einer FLAC-Datei aus einem Bytes-Puffer ein."""
     if len(data) < 4 or data[:4] != b"fLaC":
         raise ValueError("Kein gültiger FLAC-Header")
     blocks: list[tuple[int, bytes]] = []
@@ -238,18 +299,39 @@ def _parse_flac_blocks(data: bytes) -> tuple[list[tuple[int, bytes]], int]:
     return blocks, pos
 
 
-def _apply_gain_flac(path: Path, raw: bytes, factor: float, temp_files: list[Path]) -> bytes | None:
-    """FLAC: Audio neu kodieren, STREAMINFO aktualisieren, übrige Metadaten-Blöcke byte-identisch übernehmen."""
-    if len(raw) < 4 or raw[:4] != b"fLaC":
-        return None
+def _read_flac_blocks_from_file(fh: BinaryIO) -> tuple[list[tuple[int, bytes]], int]:
+    """Liest nur die FLAC-Metadaten-Blöcke streamend aus einer geöffneten Datei."""
+    fh.seek(0)
+    magic = fh.read(4)
+    if magic != b"fLaC":
+        raise ValueError("Kein gültiger FLAC-Header")
+    blocks: list[tuple[int, bytes]] = []
+    last = False
+    while not last:
+        hdr_bytes = fh.read(4)
+        if len(hdr_bytes) < 4:
+            raise ValueError("FLAC-Metadaten unvollständig")
+        hdr = hdr_bytes[0]
+        last = bool(hdr & 0x80)
+        btype = hdr & 0x7F
+        size = int.from_bytes(hdr_bytes[1:4], "big")
+        body = fh.read(size)
+        if len(body) != size:
+            raise ValueError("FLAC-Block unvollständig")
+        blocks.append((btype, body))
+    return blocks, fh.tell()
+
+
+def _apply_gain_flac_stream(path: Path, dst: BinaryIO, factor: float, temp_files: list[Path]) -> bool:
+    """FLAC: Audio neu kodieren, STREAMINFO aktualisieren, Metadaten-Blöcke erhalten und Audio streamen."""
+    with open(path, "rb") as fh:
+        orig_blocks, _ = _read_flac_blocks_from_file(fh)
+    if not orig_blocks or orig_blocks[0][0] != 0:
+        return False
 
     info = sf.info(str(path))
     if info.format != "FLAC" or info.subtype not in ("PCM_16", "PCM_24"):
-        return None
-
-    orig_blocks, _ = _parse_flac_blocks(raw)
-    if not orig_blocks or orig_blocks[0][0] != 0:
-        return None
+        return False
 
     enc_tmp = path.with_name(f".{path.name}.enc.{uuid.uuid4().hex}.flac")
     temp_files.append(enc_tmp)
@@ -269,22 +351,23 @@ def _apply_gain_flac(path: Path, raw: bytes, factor: float, temp_files: list[Pat
         to_write = clipped << 8
         sf.write(str(enc_tmp), to_write, sr, subtype="PCM_24", format="FLAC")
     else:
-        return None
+        return False
 
-    enc_bytes = enc_tmp.read_bytes()
-    enc_blocks, enc_audio_start = _parse_flac_blocks(enc_bytes)
-    enc_streaminfo = enc_blocks[0][1]
+    enc_size = enc_tmp.stat().st_size
+    with open(enc_tmp, "rb") as enc_fh:
+        enc_blocks, enc_audio_start = _read_flac_blocks_from_file(enc_fh)
+        enc_streaminfo = enc_blocks[0][1]
 
-    # STREAMINFO (0) durch Encoder-Block ersetzen; SEEKTABLE (3) verwerfen; alle anderen erhalten
-    final_blocks = [(0, enc_streaminfo)] + [b for b in orig_blocks if b[0] not in (0, 3)]
+        # STREAMINFO (0) durch Encoder-Block ersetzen; SEEKTABLE (3) verwerfen; alle anderen erhalten
+        final_blocks = [(0, enc_streaminfo)] + [b for b in orig_blocks if b[0] not in (0, 3)]
 
-    parts = [b"fLaC"]
-    for i, (btype, bdata) in enumerate(final_blocks):
-        is_last = (i == len(final_blocks) - 1)
-        hdr = (0x80 if is_last else 0x00) | (btype & 0x7F)
-        parts.append(bytes([hdr]) + len(bdata).to_bytes(3, "big") + bdata)
-    parts.append(enc_bytes[enc_audio_start:])
-    return b"".join(parts)
+        dst.write(b"fLaC")
+        for i, (btype, bdata) in enumerate(final_blocks):
+            is_last = (i == len(final_blocks) - 1)
+            hdr = (0x80 if is_last else 0x00) | (btype & 0x7F)
+            dst.write(bytes([hdr]) + len(bdata).to_bytes(3, "big") + bdata)
+        _copy_bytes(enc_fh, dst, enc_size - enc_audio_start)
+    return True
 
 
 def apply_gain(path: Path, gain_db: float) -> bool:
@@ -298,10 +381,10 @@ def apply_gain(path: Path, gain_db: float) -> bool:
     Pflicht:
     - Samplerate, Bittiefe, Kanalzahl und Sample-Anzahl bleiben gleich, kein Versatz
       (Rekordbox/Engine speichern Cues und Beatgrids als Position in ihrer Datenbank).
-    - WAV/AIFF: nur die Samples im data- bzw. SSND-Chunk werden ersetzt (gleiche Länge).
-      Alle anderen Chunks, Pad-Bytes, die Chunk-Reihenfolge, der SSND-Kopf (offset/blockSize)
-      und die Dateigröße bleiben byte-identisch. Kein Neu-Rendern in einen neuen Container
-      (ffmpeg und soundfile verwerfen unbekannte Chunks).
+    - WAV/AIFF: nur die Samples im data- bzw. SSND-Chunk werden blockweise ersetzt (gleiche Länge,
+      geringer RAM-Bedarf). Alle anderen Chunks, Pad-Bytes, die Chunk-Reihenfolge, der SSND-Kopf
+      (offset/blockSize) und die Dateigröße bleiben byte-identisch. Kein Neu-Rendern in einen neuen
+      Container (ffmpeg und soundfile verwerfen unbekannte Chunks).
     - FLAC: Audio neu kodieren. STREAMINFO des Encoders (neue MD5, gleiche Werte sonst) ist der
       erste Block; alle übrigen Metadaten-Blöcke der Originaldatei außer SEEKTABLE (Byte-Offsets
       stimmen nicht mehr) werden byte-identisch und in der Originalreihenfolge übernommen
@@ -320,28 +403,73 @@ def apply_gain(path: Path, gain_db: float) -> bool:
 
     temp_files: list[Path] = []
     try:
-        raw = path.read_bytes()
-        if len(raw) < 12:
+        st = path.stat()
+        file_size = st.st_size
+        if file_size < 12:
             return False
+
+        with open(path, "rb") as probe_fh:
+            head = probe_fh.read(12)
 
         factor = 10.0 ** (gain_db / 20.0)
-        new_data: bytes | None = None
-
-        if raw[:4] == b"RIFF" and raw[8:12] == b"WAVE":
-            new_data = _apply_gain_wav(raw, factor)
-        elif raw[:4] == b"FORM" and raw[8:12] == b"AIFF":
-            new_data = _apply_gain_aiff(raw, factor)
-        elif raw[:4] == b"fLaC":
-            new_data = _apply_gain_flac(path, raw, factor, temp_files)
-        else:
+        is_wav = head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+        is_aiff = head[:4] == b"FORM" and head[8:12] == b"AIFF"
+        is_flac = head[:4] == b"fLaC"
+        if not (is_wav or is_aiff or is_flac):
             return False
 
-        if new_data is None:
-            return False
+        # Struktur vor dem Anlegen einer Temp-Datei prüfen (WAV/AIFF)
+        wav_info: tuple[int, int, int, int] | None = None
+        aiff_info: tuple[int, int, int, int] | None = None
+        if is_wav:
+            with open(path, "rb") as src:
+                wav_info = _inspect_wav(src, file_size)
+            if wav_info is None:
+                return False
+        elif is_aiff:
+            with open(path, "rb") as src:
+                aiff_info = _inspect_aiff(src, file_size)
+            if aiff_info is None:
+                return False
 
         temp_out = path.with_name(f".{path.name}.tmp.{uuid.uuid4().hex}")
         temp_files.append(temp_out)
-        temp_out.write_bytes(new_data)
+
+        ok = False
+        if wav_info is not None:
+            data_pos, data_size, block_align, bits = wav_info
+            with open(path, "rb") as src, open(temp_out, "wb") as dst:
+                ok = _stream_replace_pcm(
+                    src, dst,
+                    file_size=file_size,
+                    sample_start=data_pos,
+                    sample_size=data_size,
+                    block_align=block_align,
+                    bits=bits,
+                    endian="<",
+                    factor=factor,
+                )
+        elif aiff_info is not None:
+            sample_start, sample_size, block_align, bits = aiff_info
+            with open(path, "rb") as src, open(temp_out, "wb") as dst:
+                ok = _stream_replace_pcm(
+                    src, dst,
+                    file_size=file_size,
+                    sample_start=sample_start,
+                    sample_size=sample_size,
+                    block_align=block_align,
+                    bits=bits,
+                    endian=">",
+                    factor=factor,
+                )
+        elif is_flac:
+            with open(temp_out, "wb") as dst:
+                ok = _apply_gain_flac_stream(path, dst, factor, temp_files)
+
+        if not ok:
+            return False
+
+        os.chmod(temp_out, stat.S_IMODE(st.st_mode))
         os.replace(temp_out, path)
         temp_files.remove(temp_out)
         return True

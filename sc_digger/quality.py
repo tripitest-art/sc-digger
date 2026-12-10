@@ -43,7 +43,7 @@ def _run(cmd: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
 def probe(path: Path) -> dict:
     r = _run([
         "ffprobe", "-v", "error", *LOCAL_ONLY, "-select_streams", "a:0",
-        "-show_entries", "stream=codec_name,sample_rate,channels,bit_rate,bits_per_raw_sample",
+        "-show_entries", "stream=codec_name,sample_fmt,sample_rate,channels,bit_rate,bits_per_raw_sample",
         "-show_entries", "format=format_name,duration,bit_rate",
         "-of", "json", str(path),
     ])
@@ -63,15 +63,38 @@ _32BIT_CODECS = {
 _32BIT_SAMPLE_FMTS = {"flt", "fltp", "dbl", "dblp", "s32", "s32p"}
 
 
-def is_32bit_or_float(path: Path) -> bool:
+def _is_32bit_stream(stream: dict) -> bool:
+    """Prüft ein einzelnes ffprobe-Stream-Dict auf 32/64-Bit-Audio oder Float-Samples."""
+    codec = (stream.get("codec_name") or "").lower()
+    sample_fmt = (stream.get("sample_fmt") or "").lower()
+    if codec in _32BIT_CODECS:
+        return True
+    # 16/24-Bit-PCM deklariert ffmpeg intern als sample_fmt s32 (Sample-Breite im
+    # Decoder). Ohne diese Ausnahme gälte jedes konvertierte 24-Bit-WAV als 32-Bit.
+    if codec.startswith(("pcm_s16", "pcm_s24", "pcm_s8", "pcm_u8")):
+        return False
+    if sample_fmt in _32BIT_SAMPLE_FMTS:
+        return True
+    try:
+        return int(stream.get("bits_per_raw_sample")) == 32
+    except (TypeError, ValueError):
+        return False
+
+
+def is_32bit_or_float(path: Path, *, probe_info: dict | None = None) -> bool:
     """True, wenn die Datei 32/64-Bit-Audio oder Float-Samples enthält.
 
     Geprüft werden Codec (pcm_f32le, pcm_s32le, …), sample_fmt (flt, dbl, s32, …) und
     bits_per_raw_sample == 32. Ausnahme: ffprobe meldet für pcm_s16*/pcm_s24* ebenfalls
     sample_fmt s32 (Decoder-Sample-Breite); solche Dateien gelten als nicht 32-Bit.
+    Wird ein bereits geladenes ``probe_info`` aus ``probe()`` übergeben, entfällt der
+    zweite ``ffprobe``-Subprozess.
     Wirft nie: fehlende oder kaputte Dateien -> False.
     """
     try:
+        if probe_info is not None:
+            streams = probe_info.get("streams") or []
+            return _is_32bit_stream(streams[0]) if streams else False
         r = _run([
             "ffprobe", "-v", "error", *LOCAL_ONLY, "-select_streams", "a:0",
             "-show_entries", "stream=codec_name,sample_fmt,bits_per_raw_sample",
@@ -82,21 +105,7 @@ def is_32bit_or_float(path: Path) -> bool:
         streams = json.loads(r.stdout).get("streams") or []
         if not streams:
             return False
-        stream = streams[0]
-        codec = (stream.get("codec_name") or "").lower()
-        sample_fmt = (stream.get("sample_fmt") or "").lower()
-        if codec in _32BIT_CODECS:
-            return True
-        # 16/24-Bit-PCM deklariert ffmpeg intern als sample_fmt s32 (Sample-Breite im
-        # Decoder). Ohne diese Ausnahme gälte jedes konvertierte 24-Bit-WAV als 32-Bit.
-        if codec.startswith(("pcm_s16", "pcm_s24", "pcm_s8", "pcm_u8")):
-            return False
-        if sample_fmt in _32BIT_SAMPLE_FMTS:
-            return True
-        try:
-            return int(stream.get("bits_per_raw_sample")) == 32
-        except (TypeError, ValueError):
-            return False
+        return _is_32bit_stream(streams[0])
     except Exception:
         return False
 
@@ -231,7 +240,13 @@ def _decode_window(path: Path, seconds: int, offset: int | None) -> np.ndarray:
     if offset is not None:
         cmd += ["-ss", str(offset)]
     cmd += ["-t", str(seconds), "-i", str(path), "-ac", "1", "-ar", str(_SR), "-f", "f32le", "-"]
-    return np.frombuffer(_run(cmd, timeout=180).stdout, dtype=np.float32)
+    r = _run(cmd, timeout=180)
+    if r.returncode != 0:
+        err = (r.stderr or b"").decode(errors="replace").strip()[:300]
+        log.warning("ffmpeg-Dekodierung fehlgeschlagen für %s (Exit-Code %d): %s",
+                    path.name, r.returncode, err)
+        return np.array([], dtype=np.float32)
+    return np.frombuffer(r.stdout, dtype=np.float32)
 
 
 def _window_cutoff_hz(audio: np.ndarray) -> float:
@@ -323,7 +338,15 @@ def loudness_report(path: Path) -> dict:
         "ffmpeg", "-v", "info", *LOCAL_ONLY, "-i", str(path),
         "-filter:a", "ebur128=peak=true", "-f", "null", "-",
     ], timeout=180)
-    stderr = r.stderr.decode(errors="replace")
+    stderr = (r.stderr or b"").decode(errors="replace")
+    if r.returncode != 0:
+        log.warning("EBU-R128-Messung fehlgeschlagen für %s (Exit-Code %d): %s",
+                    path.name, r.returncode, stderr.strip()[-300:])
+        return {
+            "integrated_lufs": None,
+            "true_peak_dbfs": None,
+            "loudness_range_lu": None,
+        }
     i_matches = _LUFS_RE.findall(stderr)
     p_matches = _PEAK_RE.findall(stderr)
     lra_matches = _LRA_RE.findall(stderr)
@@ -396,6 +419,7 @@ def check_file(path: Path, cfg: Config) -> dict:
         "bitrate_kbps": bitrate, "sample_rate": sample_rate,
         "cutoff_hz": None, "ok": False, "reason": "",
         "duration": duration if duration > 0 else None,
+        "is_32bit_or_float": _is_32bit_stream(stream),
     }
 
     ext_lossless = ext in q["accepted_lossless"]

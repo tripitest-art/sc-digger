@@ -205,8 +205,30 @@ def _parse_bpm(raw: Any) -> float | None:
         return None
 
 
+_INBOX_EXTRA_TAGS = (
+    cues.FIRST_KICK_TAG,
+    cues.DROP_TAG,
+    cues.BREAKDOWN_TAG,
+    cues.BREAKDOWN_KIND_TAG,
+    cues.DROP2_TAG,
+    "SCDIGGER_LUFS",
+)
+
+
+def _apply_extra_tags(track: InboxTrack, raw_tags: dict[str, str | None]) -> InboxTrack:
+    """Überträgt die gelesenen Cue- und LUFS-Rohwerte auf ein InboxTrack-Objekt."""
+    track.first_kick_s = cues._parse_seconds(raw_tags.get(cues.FIRST_KICK_TAG))
+    track.drop_s = cues._parse_seconds(raw_tags.get(cues.DROP_TAG))
+    track.breakdown_s = cues._parse_seconds(raw_tags.get(cues.BREAKDOWN_TAG))
+    raw_kind = raw_tags.get(cues.BREAKDOWN_KIND_TAG)
+    track.breakdown_kind = raw_kind.strip() or None if raw_kind is not None else None
+    track.drop2_s = cues._parse_seconds(raw_tags.get(cues.DROP2_TAG))
+    track.lufs = _parse_lufs(raw_tags.get("SCDIGGER_LUFS"))
+    return track
+
+
 def _read_track(path: Path) -> InboxTrack:
-    """Liest Metadaten einer Audio-Datei via mutagen."""
+    """Liest Metadaten inkl. Cue-/LUFS-Tags in einem einzigen Mutagen-Zugriff."""
     stat = path.stat()
     added = datetime.fromtimestamp(stat.st_mtime)
     size = stat.st_size
@@ -217,7 +239,7 @@ def _read_track(path: Path) -> InboxTrack:
         audio = mutagen.File(str(path))
         if audio is None:
             log.warning("mutagen konnte Datei nicht öffnen: %s", path)
-            return InboxTrack(
+            track = InboxTrack(
                 path=path,
                 title=path.stem,
                 artist="",
@@ -229,6 +251,7 @@ def _read_track(path: Path) -> InboxTrack:
                 size=size,
                 added=added,
             )
+            return _apply_extra_tags(track, cues.read_string_tags(path, _INBOX_EXTRA_TAGS))
 
         duration_s = float(getattr(audio.info, "length", 0.0)) if audio.info else 0.0
         ext = path.suffix.lower()
@@ -304,7 +327,7 @@ def _read_track(path: Path) -> InboxTrack:
         if not title:
             title = path.stem
 
-        return InboxTrack(
+        track = InboxTrack(
             path=path,
             title=title,
             artist=artist,
@@ -316,6 +339,7 @@ def _read_track(path: Path) -> InboxTrack:
             size=size,
             added=added,
         )
+        return _apply_extra_tags(track, cues.extract_string_tags(audio, ext, _INBOX_EXTRA_TAGS))
 
     except Exception as e:
         log.warning("Nicht lesbare Datei %s: %s", path, e)
@@ -372,17 +396,7 @@ def scan_inbox(inbox: Path) -> list[InboxTrack]:
                 valid_paths.append(file_path)
 
     valid_paths.sort(key=lambda p: p.relative_to(inbox).as_posix())
-    tracks = [_read_track(p) for p in valid_paths]
-    for t in tracks:
-        t.first_kick_s = cues.read_first_kick_tag(t.path)
-        t.drop_s = cues.read_drop_tag(t.path)
-        t.breakdown_s = cues.read_breakdown_tag(t.path)
-        t.breakdown_kind = cues.read_breakdown_kind_tag(t.path)
-        t.drop2_s = cues.read_drop2_tag(t.path)
-        # Für SCDIGGER_LUFS gibt es keinen öffentlichen Leser in cues (negativer Wertebereich);
-        # den privaten Helfer dort direkt zu nutzen ist (wie organize._bpm_bucket hier) der Hausstil.
-        t.lufs = _parse_lufs(cues._read_string_tag(t.path, "SCDIGGER_LUFS"))
-    return tracks
+    return [_read_track(p) for p in valid_paths]
 
 
 def _parse_lufs(raw: str | None) -> float | None:

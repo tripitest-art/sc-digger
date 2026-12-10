@@ -42,7 +42,12 @@ def _decode_audio(path: Path, sr: int = 22050) -> np.ndarray | None:
     ]
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=180)
-        if r.returncode != 0 or len(r.stdout) == 0:
+        if r.returncode != 0:
+            err = (r.stderr or b"").decode(errors="replace").strip()[:300]
+            log.warning("ffmpeg-Dekodierung fehlgeschlagen für %s (Exit-Code %d): %s",
+                        path.name, r.returncode, err)
+            return None
+        if len(r.stdout) == 0:
             return None
         audio = np.frombuffer(r.stdout, dtype=np.float32)
         if audio.size < sr:
@@ -126,37 +131,23 @@ def _detect_kick_runs(path: Path) -> tuple[np.ndarray, list[tuple[int, int]], fl
         return None
 
 
-def find_first_kick(path: Path, *, search_s: float = 60.0) -> float | None:
-    """Zeitpunkt des ersten Kick-Einsatzes in Sekunden (Beginn des Kicks, nicht Abklingen), auf
-    Millisekunden gerundet. None, wenn im Fenster [0, search_s] kein Kick-Muster beginnt, die Datei
-    nicht lesbar ist oder kein Kick erkannt wird. Wirft nie (log.warning bei Fehlern).
-    """
-    res = _detect_kick_runs(path)
-    if res is None:
-        return None
-
-    peak_times, valid_runs, _ = res
+def _first_kick_from_runs(
+    peak_times: np.ndarray,
+    valid_runs: list[tuple[int, int]],
+    *,
+    search_s: float = 60.0,
+) -> float | None:
     first_kick = float(peak_times[valid_runs[0][0]])
-
     if first_kick <= search_s:
         return round(first_kick, 3)
     return None
 
 
-def analyze_structure(path: Path) -> list[Segment]:
-    """Segmente über die ganze Spieldauer, lückenlos und in zeitlicher Reihenfolge.
-    - "intro": kickloser Abschnitt am Anfang, mindestens MIN_EDGE_S lang.
-    - "outro": kickloser Abschnitt am Ende, mindestens MIN_EDGE_S lang.
-    - "breakdown": kickloser Abschnitt zwischen zwei Kick-Abschnitten, mindestens MIN_BREAKDOWN_S lang.
-    - "main": alles dazwischen, in dem die Kick läuft.
-    Keine erkennbare Kick im ganzen Track, unlesbare Datei oder Fehler: []. Wirft nie.
-    """
-    res = _detect_kick_runs(path)
-    if res is None:
-        return []
-
-    peak_times, valid_runs, duration = res
-
+def _segments_from_runs(
+    peak_times: np.ndarray,
+    valid_runs: list[tuple[int, int]],
+    duration: float,
+) -> list[Segment]:
     # Typischen Beat-Abstand ermitteln
     intervals: list[float] = []
     for s_idx, e_idx in valid_runs:
@@ -198,6 +189,55 @@ def analyze_structure(path: Path) -> list[Segment]:
             current_time = break_end
 
     return segments
+
+
+def analyze_track_structure(
+    path: Path,
+    *,
+    search_s: float = 60.0,
+) -> tuple[float | None, list[Segment]]:
+    """Ermittelt ersten Kick und Struktursegmente in einem einzigen Audio-Decode.
+
+    Vermeidet den doppelten ffmpeg-Decode und die doppelte STFT, die beim getrennten Aufruf
+    von ``find_first_kick`` und ``analyze_structure`` entstehen. Wirft nie.
+    """
+    res = _detect_kick_runs(path)
+    if res is None:
+        return None, []
+    peak_times, valid_runs, duration = res
+    return (
+        _first_kick_from_runs(peak_times, valid_runs, search_s=search_s),
+        _segments_from_runs(peak_times, valid_runs, duration),
+    )
+
+
+def find_first_kick(path: Path, *, search_s: float = 60.0) -> float | None:
+    """Zeitpunkt des ersten Kick-Einsatzes in Sekunden (Beginn des Kicks, nicht Abklingen), auf
+    Millisekunden gerundet. None, wenn im Fenster [0, search_s] kein Kick-Muster beginnt, die Datei
+    nicht lesbar ist oder kein Kick erkannt wird. Wirft nie (log.warning bei Fehlern).
+    """
+    res = _detect_kick_runs(path)
+    if res is None:
+        return None
+
+    peak_times, valid_runs, _ = res
+    return _first_kick_from_runs(peak_times, valid_runs, search_s=search_s)
+
+
+def analyze_structure(path: Path) -> list[Segment]:
+    """Segmente über die ganze Spieldauer, lückenlos und in zeitlicher Reihenfolge.
+    - "intro": kickloser Abschnitt am Anfang, mindestens MIN_EDGE_S lang.
+    - "outro": kickloser Abschnitt am Ende, mindestens MIN_EDGE_S lang.
+    - "breakdown": kickloser Abschnitt zwischen zwei Kick-Abschnitten, mindestens MIN_BREAKDOWN_S lang.
+    - "main": alles dazwischen, in dem die Kick läuft.
+    Keine erkennbare Kick im ganzen Track, unlesbare Datei oder Fehler: []. Wirft nie.
+    """
+    res = _detect_kick_runs(path)
+    if res is None:
+        return []
+
+    peak_times, valid_runs, duration = res
+    return _segments_from_runs(peak_times, valid_runs, duration)
 
 
 def _resolve_segments(
@@ -307,13 +347,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Datei nicht gefunden: {target}")
         return 1
 
-    fk = find_first_kick(target)
+    fk, segs = analyze_track_structure(target)
     if fk is not None:
         print(f"erster Kick: {fk:.2f} s")
     else:
         print("kein Kick gefunden")
 
-    segs = analyze_structure(target)
     for seg in segs:
         print(f"{seg.kind:<10} {seg.start_s:7.1f} \u2013 {seg.end_s:7.1f} s")
 
