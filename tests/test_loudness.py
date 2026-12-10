@@ -263,10 +263,14 @@ def test_flac_encoder_error_leaves_no_temp_files(tmp_path, monkeypatch):
     sf.write(str(f), sig, SR, subtype="PCM_16", format="FLAC")
     before = f.read_bytes()
 
-    def _fail_write(*args, **kwargs):
-        raise RuntimeError("Simulierter Encoder-Absturz")
+    orig_soundfile = sf.SoundFile
 
-    monkeypatch.setattr(sf, "write", _fail_write)
+    def _fail_write(file, mode="r", *args, **kwargs):
+        if mode == "w":
+            raise RuntimeError("Simulierter Encoder-Absturz")
+        return orig_soundfile(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(sf, "SoundFile", _fail_write)
 
     assert apply_gain(f, -3.0) is False
     assert f.read_bytes() == before

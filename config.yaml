@@ -190,6 +190,12 @@ loudness:
   target_lufs: -8.5
   # Maximaler True-Peak-Pegel beim Anheben leiser Tracks (Headroom-Schutz ohne Limiter)
   max_true_peak_dbfs: -0.5
+  # Toleranz um target_lufs in LU, innerhalb der nicht normalisiert wird
+  tolerance_lu: 0.2
+  # Bereits mit passendem Marker normalisierte Dateien überspringen (Idempotenz)
+  skip_if_marked: true
+  # MP3-Dateien verlustfrei über das Global-Gain-Feld (1,5-dB-Schritte) normalisieren
+  mp3_global_gain: false
 
 fingerprint:
   # Neue Downloads am Klang (Chromaprint) mit der Sammlung abgleichen; Treffer -> _rejected/duplicate/

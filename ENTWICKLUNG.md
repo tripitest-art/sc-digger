@@ -20,7 +20,7 @@ Modul anlegt, trägt es in die Tabelle ein.
 | `sc_digger/retry.py` | Retry-Queue für fehlgeschlagene Original-Downloads |
 | `sc_digger/cloud.py` | Cloud-Downloads (Dropbox, Google Drive) |
 | `sc_digger/quality.py` | ffprobe, Codec-Prüfung (`is_lossless_codec`), Samplerate-Untergrenze (`min_sample_rate_hz`), VBR-Bitraten-Floor (`min_vbr_avg_bitrate_kbps`), Stream-Integritätsprüfung (`verify_audio_integrity`, Flag `corrupt` -> `_rejected/corrupt/`), Report-Flag `unmeasurable` (`_rejected/unmeasurable/`), `convert_wav_to_flac` (optional, `organize.wav_to_flac`), Spektrum-Cutoff (Fake-Erkennung) mit Multi-Window-Messung (`spectral_cutoff_hz(..., offsets=..., min_consecutive_bins=...)`, `_cutoff_offsets`) und Stille-Erkennung, EBU R128 / LRA (Brickwall) |
-| `sc_digger/loudness.py` | Pegel-Normalisierung neuer Inbox-Downloads (-8.5 LUFS, samplegenau, Metadaten-Erhalt) |
+| `sc_digger/loudness.py` | Pegel-Normalisierung neuer Inbox-Downloads (-8.5 LUFS, samplegenau, FLAC-Block-Streaming, idempotente Marker-Tags `SCDIGGER_NORM_*`/`LoudnessResult`, optionales verlustfreies MP3-Global-Gain-Scaling `apply_mp3_global_gain`, Metadaten-Erhalt) |
 | `sc_digger/analysis.py` | BPM/Key per librosa, BPM-Oktav-Korrektur `resolve_bpm` |
 | `sc_digger/structure.py` | Strukturanalyse: Kick-Erkennung, Segmente (`intro`, `main`, `breakdown`, `outro`), erster Kick, Drop-Start (`find_drop_start`) und Breakdown-Anteil (`calculate_breakdown_ratio`) |
 | `sc_digger/stems.py` | Stem-basierte Subbass- und Breakdown-Analyse (`bass.wav`/`drums.wav`), Drop-Verifikation (Subbass-Check, Fake-Drop-Korrektur) und Kick-Pausen-Typisierung (`silence`/`groove`); im all-in-one-Cue-Job über `cue_infer.refine_cues_with_stems` angeschlossen (Schalter `worker.py --stems`, Issue #742) |

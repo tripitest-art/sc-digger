@@ -206,6 +206,12 @@ FIELDS: tuple[Field, ...] = (
        "Ziel-Lautheit nach EBU R128 in LUFS (Standard -8.5 LUFS). Garantiert pegelgleiche Tracks im DJ-Set."),
     _f("loudness.max_true_peak_dbfs", "float", "True-Peak-Grenze (dBFS)",
        "Headroom-Schutz beim Anheben leiser Tracks in dBFS (Standard -0.5 dBFS True Peak). Verhindert Verzerrung ohne Limiter."),
+    _f("loudness.tolerance_lu", "float", "Toleranz (LU)",
+       "Abweichung vom Zielpegel in LU, innerhalb der nicht normalisiert wird (Standard 0.2 LU).", min=0.0),
+    _f("loudness.skip_if_marked", "bool", "Bereits normalisierte überspringen",
+       "Überspringt Dateien mit passendem Normalisierungs-Marker (idempotenter Workflow, Standard an)."),
+    _f("loudness.mp3_global_gain", "bool", "MP3 verlustfrei skalieren",
+       "Passt MP3-Dateien verlustfrei über das Global-Gain-Feld (1,5-dB-Schritte) ohne Neu-Kodierung an (Standard aus)."),
     # --- fingerprint ---
     _f("fingerprint.check_downloads", "bool", "Fingerprint-Check",
        "Neue Downloads per akustischem Chromaprint-Fingerabdruck mit der Sammlung abgleichen; Dubletten wandern nach _rejected/duplicate/."),
