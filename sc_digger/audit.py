@@ -95,6 +95,9 @@ class AuditSummary:
     # Neue Felder immer hinten anhängen: eine positionsweise Konstruktion würde sonst
     # stillschweigend andere Werte bekommen.
     structure_failed: int = 0
+    # Pfade von Inbox-Zeilen, deren Datei auf der Platte fehlt. Der Audit meldet sie nur;
+    # er ändert weder Zeile noch Datei (Goldene Regel 4).
+    inbox_missing: list[str] = field(default_factory=list)
 
 
 # ================================================================= Tag-Inspektion
@@ -537,6 +540,23 @@ def generate_html_report(summary: AuditSummary, target_dir: str | Path) -> str:
             "Details im Log</p>"
         )
 
+    # Inbox-Zeilen ohne Datei: eigener Block, auch bei 0 — so ist belegt, dass der Check lief.
+    if summary.inbox_missing:
+        eintraege = "".join(
+            f"<li><code>{html.escape(p)}</code></li>" for p in summary.inbox_missing
+        )
+        inbox_html = (
+            '<div class="warnung"><strong>🗂️ Inbox-Zeilen ohne Datei: '
+            f"{len(summary.inbox_missing)}</strong><br>"
+            "Diese Zeilen zeigen Tracks, deren Datei auf der Platte fehlt. Es wird nichts "
+            "geändert: keine Zeile markiert, keine Datei angefasst (Goldene Regel 4)."
+            f"<ul>{eintraege}</ul></div>"
+        )
+    else:
+        inbox_html = (
+            '<p class="subtitle">🗂️ Inbox-Zeilen ohne Datei: 0 — jede Inbox-Zeile hat ihre Datei</p>'
+        )
+
     return f"""<!DOCTYPE html>
 <html lang="de">
 <head>
@@ -637,6 +657,7 @@ def generate_html_report(summary: AuditSummary, target_dir: str | Path) -> str:
   <h1>🎧 sc-digger Library Audit Report</h1>
   <p class="subtitle">Pfad: <code>{html.escape(folder_str)}</code> | Dauer: {summary.duration_sec:.1f} s</p>
   {warnung_html}
+  {inbox_html}
 
   <div class="grid">
     <div class="stat-card">
@@ -726,6 +747,21 @@ def fill_fingerprints(
             failed_count += 1
 
     return new_count, failed_count
+
+
+def find_missing_inbox_tracks(db: TrackDB) -> list[TrackRecord]:
+    """Inbox-Zeilen (``status='inbox'``), deren Datei nicht mehr auf der Platte liegt.
+
+    Read-only: prüft je Zeile nur ``Path(path).is_file()`` und schreibt weder an der Zeile
+    noch an der Datei etwas (Goldene Regel 4). Die DB speichert absolute Server-Pfade; der
+    Aufruf gehört deshalb in den Container mit eingebundenem ``/music`` — sonst gilt jede
+    Zeile als fehlend.
+    """
+    return [
+        rec
+        for rec in db.list_tracks(status=TrackStatus.INBOX)
+        if not Path(rec.path).is_file()
+    ]
 
 
 def mark_adopted_tracks(
@@ -1103,6 +1139,9 @@ def run_audit(
             pairs = mark_adopted_tracks(db)
             summary.adopted_tracks = [(inb.path, arc.path) for inb, arc in pairs]
 
+        # Inbox-Zeilen ohne Datei: nur ermitteln und melden, nichts markieren oder löschen.
+        summary.inbox_missing = [rec.path for rec in find_missing_inbox_tracks(db)]
+
         if export_xml_path:
             coll_dir: str | None = None
             try:
@@ -1187,6 +1226,11 @@ def run_audit(
         for inbox_path, archive_path in summary.adopted_tracks:
             print(f" - {inbox_path}")
             print(f"   -> {archive_path}")
+
+    # Inbox-Zeilen ohne Datei: nur melden, nichts markieren oder löschen (Goldene Regel 4)
+    print(f"\n🗂️  INBOX-ZEILEN OHNE DATEI: {len(summary.inbox_missing)}")
+    for missing_path in summary.inbox_missing:
+        print(f" - {missing_path}")
 
     # HTML-Report speichern, falls Pfad angegeben
     if report_path:
