@@ -213,6 +213,13 @@ class SoundCloudClient:
             if r.status_code == 429:
                 time.sleep(5 * (attempt + 1))
                 continue
+            if r.status_code in (500, 502, 503, 504):
+                if attempt < 2:
+                    wait = 2 * (attempt + 1)
+                    log.warning("SoundCloud HTTP %d für %s, neuer Versuch in %ds",
+                                r.status_code, url, wait)
+                    time.sleep(wait)
+                    continue
             r.raise_for_status()
             time.sleep(self.delay)
             return r.json()

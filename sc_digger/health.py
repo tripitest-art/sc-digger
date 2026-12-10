@@ -21,7 +21,10 @@ log = logging.getLogger(__name__)
 class Health:
     def __init__(self, db_path: str | Path):
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(str(db_path))
+        # Wartezeit und WAL wie State/RetryQueue: Bot, Web und Cron teilen sich seen.sqlite.
+        self.db = sqlite3.connect(str(db_path), timeout=30.0)
+        self.db.execute("PRAGMA journal_mode=WAL;")
+        self.db.execute("PRAGMA busy_timeout=30000;")
         self.db.executescript(
             "CREATE TABLE IF NOT EXISTS runs ("
             " id INTEGER PRIMARY KEY AUTOINCREMENT,"
