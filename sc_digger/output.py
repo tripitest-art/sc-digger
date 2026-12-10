@@ -273,8 +273,19 @@ _INBOX_SKIP_PREFIXES = ("_rejected", ".", "_dl_", ".cloud-tmp", "_eingang")
 _INBOX_SCID_RE = re.compile(r"^\[(\d+)\]")
 
 
-def inbox_track_ids(inbox: Path) -> set[int]:
-    """Alle SoundCloud-IDs aus Dateinamen-Präfixen ``[<id>]`` in einem einzigen Inbox-Durchlauf.
+def _is_valid_inbox_audio(p: Path, inbox: Path) -> bool:
+    if not p.is_file() or p.suffix.lower() not in _AUDIO_EXTS:
+        return False
+    try:
+        parts = p.resolve().relative_to(inbox.resolve()).parts[:-1]
+    except ValueError:
+        return False
+    return not any(part.startswith(_INBOX_SKIP_PREFIXES) for part in parts)
+
+
+def inbox_track_ids(inbox: Path, *, track_db_path: Path | str | None = None) -> set[int]:
+    """Alle SoundCloud-IDs aus Dateinamen-Präfixen ``[<id>]`` und optional aus der TrackDB
+    (status = inbox) in einem einzigen Durchlauf.
 
     Nutzt dieselben Ausschlussregeln wie ``find_in_inbox``. Inbox fehlt oder Fehler -> leeres Set.
     Wirft nie.
@@ -297,18 +308,38 @@ def inbox_track_ids(inbox: Path) -> set[int]:
             if any(part.startswith(_INBOX_SKIP_PREFIXES) for part in parts):
                 continue
             ids.add(int(m.group(1)))
+
+        if track_db_path:
+            db_file = Path(track_db_path)
+            if db_file.is_file():
+                from .db import TrackDB, TrackStatus
+                tdb = TrackDB(db_file)
+                try:
+                    rows = tdb.db.execute(
+                        "SELECT sc_id, path FROM tracks WHERE sc_id IS NOT NULL AND status = ?",
+                        (TrackStatus.INBOX.value,),
+                    ).fetchall()
+                    for row in rows:
+                        if _is_valid_inbox_audio(Path(row["path"]), inbox):
+                            ids.add(int(row["sc_id"]))
+                finally:
+                    tdb.close()
     except Exception as e:
         log.warning("Inbox-ID-Scan fehlgeschlagen für %s: %s", inbox, e)
         return ids
     return ids
 
 
-def find_in_inbox(inbox: Path, track_id: int) -> Path | None:
+def find_in_inbox(
+    inbox: Path, track_id: int, *, track_db_path: Path | str | None = None
+) -> Path | None:
     """Erste Audio-Datei (Endungen wie _AUDIO_EXTS) unterhalb von inbox, deren Dateiname mit
-    f"[{track_id}]" beginnt. Rekursiv, sortiert nach Pfad. Ausgenommen sind Pfade, bei denen ein
-    Teil unterhalb der Inbox mit "_rejected", ".", "_dl_", ".cloud-tmp" oder "_eingang" beginnt.
-    Inbox fehlt oder kein Treffer -> None. Wirft nie."""
+    f"[{track_id}]" beginnt oder (falls ``track_db_path`` angegeben) in der TrackDB mit
+    ``sc_id = track_id`` und ``status = inbox`` existiert.
+    Ausgenommen sind Pfade unterhalb von ``_rejected``, ``.``, ``_dl_``, ``.cloud-tmp`` oder
+    ``_eingang``. Inbox fehlt oder kein Treffer -> None. Wirft nie."""
     try:
+        inbox = Path(inbox)
         if not inbox.is_dir():
             return None
         prefix = f"[{track_id}]"
@@ -324,10 +355,29 @@ def find_in_inbox(inbox: Path, track_id: int) -> Path | None:
                 parts = p.relative_to(inbox).parts[:-1]
             except ValueError:
                 continue
-            if any(part.startswith(("_rejected", ".", "_dl_", ".cloud-tmp", "_eingang")) for part in parts):
+            if any(part.startswith(_INBOX_SKIP_PREFIXES) for part in parts):
                 continue
             hits.append(p)
-        return hits[0] if hits else None
+        if hits:
+            return hits[0]
+
+        if track_db_path:
+            db_file = Path(track_db_path)
+            if db_file.is_file():
+                from .db import TrackDB, TrackStatus
+                tdb = TrackDB(db_file)
+                try:
+                    rows = tdb.db.execute(
+                        "SELECT path FROM tracks WHERE sc_id = ? AND status = ? ORDER BY path",
+                        (int(track_id), TrackStatus.INBOX.value),
+                    ).fetchall()
+                    for row in rows:
+                        cand = Path(row["path"])
+                        if _is_valid_inbox_audio(cand, inbox):
+                            return cand
+                finally:
+                    tdb.close()
+        return None
     except Exception:
         return None
 

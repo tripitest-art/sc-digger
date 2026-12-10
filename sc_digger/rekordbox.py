@@ -100,6 +100,7 @@ class InboxTrack:
     percussion_loop_s: float | None = None
     snare_fill_s: float | None = None
     lufs: float | None = None
+    sc_id: str | None = None
 
 
 _SCID_RE = re.compile(r"^\[(\d+)\]")
@@ -166,7 +167,7 @@ def dedupe_by_soundcloud_id(tracks: list[InboxTrack]) -> list[InboxTrack]:
     Leere Liste -> leere Liste. Dateien werden nicht gelesen, verschoben oder gelöscht."""
     winners: dict[str, InboxTrack] = {}
     for t in tracks:
-        sc_id = soundcloud_id_from_name(t.path.name)
+        sc_id = t.sc_id or soundcloud_id_from_name(t.path.name)
         if sc_id is None:
             continue
         current = winners.get(sc_id)
@@ -175,7 +176,7 @@ def dedupe_by_soundcloud_id(tracks: list[InboxTrack]) -> list[InboxTrack]:
 
     out: list[InboxTrack] = []
     for t in tracks:
-        sc_id = soundcloud_id_from_name(t.path.name)
+        sc_id = t.sc_id or soundcloud_id_from_name(t.path.name)
         if sc_id is None:
             out.append(t)
         elif winners[sc_id] is t:
@@ -243,11 +244,12 @@ _INBOX_EXTRA_TAGS = (
     cues.DROP2_TAG,
     cues.OUTRO_TAG,
     "SCDIGGER_LUFS",
+    "SCDIGGER_SC_ID",
 )
 
 
 def _apply_extra_tags(track: InboxTrack, raw_tags: dict[str, str | None]) -> InboxTrack:
-    """Überträgt die gelesenen Cue- und LUFS-Rohwerte auf ein InboxTrack-Objekt."""
+    """Überträgt die gelesenen Cue-, LUFS- und SC-ID-Rohwerte auf ein InboxTrack-Objekt."""
     track.first_kick_s = cues._parse_seconds(raw_tags.get(cues.FIRST_KICK_TAG))
     track.drop_s = cues._parse_seconds(raw_tags.get(cues.DROP_TAG))
     track.breakdown_s = cues._parse_seconds(raw_tags.get(cues.BREAKDOWN_TAG))
@@ -256,6 +258,16 @@ def _apply_extra_tags(track: InboxTrack, raw_tags: dict[str, str | None]) -> Inb
     track.drop2_s = cues._parse_seconds(raw_tags.get(cues.DROP2_TAG))
     track.outro_s = cues._parse_seconds(raw_tags.get(cues.OUTRO_TAG))
     track.lufs = _parse_lufs(raw_tags.get("SCDIGGER_LUFS"))
+    raw_sc_id = raw_tags.get("SCDIGGER_SC_ID")
+    parsed_sc_id: str | None = None
+    if raw_sc_id is not None:
+        try:
+            val = int(str(raw_sc_id).strip())
+            if val > 0:
+                parsed_sc_id = str(val)
+        except (TypeError, ValueError):
+            parsed_sc_id = None
+    track.sc_id = parsed_sc_id or soundcloud_id_from_name(track.path.name)
     return track
 
 

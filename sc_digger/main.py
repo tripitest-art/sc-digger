@@ -52,6 +52,7 @@ from .gpu_wake import request_wake_after_enqueue
 from .health import Health, record_job, record_link_check
 from .intake import AUDIO_EXTS, find_ready_files, track_from_file
 from .models import Config, DownloadKind, Track
+from .metadata import clean_metadata, download_artwork, prepare_artwork
 from .organize import organize, write_tags
 from .style import calculate_energy
 from .phrase import quantize_to_phrase
@@ -170,7 +171,12 @@ def process(tracks: list[Track], cfg: Config, *, dry_run: bool,
     if not token and any(t.download_kind == DownloadKind.NATIVE for t in fresh):
         log.info("SOUNDCLOUD_AUTH_TOKEN fehlt: native Downloads werden nur verlinkt, nicht geladen")
     retry_q: RetryQueue | None = None
-    existing_inbox_ids = inbox_track_ids(inbox) if find_in_inbox is _ORIG_FIND_IN_INBOX else None
+    track_db_path = (cfg.raw.get("state") or {}).get("track_db_path")
+    existing_inbox_ids = (
+        inbox_track_ids(inbox, track_db_path=track_db_path)
+        if find_in_inbox is _ORIG_FIND_IN_INBOX
+        else None
+    )
     try:
         for t in fresh:
             if t.download_kind in (DownloadKind.NATIVE, DownloadKind.CLOUD):
@@ -329,6 +335,31 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
             t.notes.append(f"Audio-Analyse fehlgeschlagen: {e}")
             _nachbearbeitung_fehler(t, "Audio-Analyse", e)
 
+    # Metadaten normalisieren (optional, Default True) + Cover-Art laden
+    tag_artist = t.artist
+    tag_title = t.title
+    target_stem: str | None = None
+    if org.get("normalize_metadata", True):
+        meta = clean_metadata(
+            t.artist,
+            t.title,
+            max_stem_bytes=int(org.get("filename_max_bytes", 180)),
+        )
+        tag_artist = meta.artist
+        tag_title = meta.title
+        if org.get("standardize_filename", False):
+            target_stem = meta.filename_stem
+
+    artwork: tuple[bytes, str] | None = None
+    if org.get("embed_artwork", False) and t.artwork_url:
+        raw_art = download_artwork(t.artwork_url)
+        if raw_art:
+            artwork = prepare_artwork(
+                raw_art,
+                max_px=int(org.get("artwork_max_px", 800)),
+                max_kb=int(org.get("artwork_max_kb", 500)),
+            )
+
     # ID3-Tags schreiben
     if org.get("write_tags", True):
         comment = f"Score: {t.percentile:.0f}p" if t.percentile else ""
@@ -340,12 +371,15 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
             comment += f" | BPM: {t.bpm:.0f} (Audio roh {audio_bpm:.1f})"
         try:
             tag_ok = write_tags(
-                path, artist=t.artist, title=t.title, bpm=t.bpm, key_name=t.key_name,
+                path, artist=tag_artist, title=tag_title, bpm=t.bpm, key_name=t.key_name,
                 genre=t.genre or org.get("default_genre", "Schranz"),
                 comment=comment.strip(" |"), url=t.url,
                 loudness=t.quality_report,
                 key_camelot=t.key_camelot, text_bpm=t.text_bpm, energy=energy,
                 padding_kb=float(org.get("write_tags_padding_kb", 4)),
+                sc_id=t.id if t.id and t.id > 0 else None,
+                artwork=artwork,
+                comment_desc=str(org.get("id3_comment_desc", "")),
             )
             if tag_ok is False:
                 t.notes.append("Tagging fehlgeschlagen")
@@ -425,8 +459,14 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
     # Auto-Organize: nach BPM/Key-Ordner verschieben
     if org.get("enabled", True):
         try:
-            path = organize(path, inbox, bpm=t.bpm, key_camelot=t.key_camelot,
-                            bucket_size=org.get("bpm_bucket_size", 5))
+            org_kwargs: dict[str, Any] = {
+                "bpm": t.bpm,
+                "key_camelot": t.key_camelot,
+                "bucket_size": org.get("bpm_bucket_size", 5),
+            }
+            if target_stem:
+                org_kwargs["filename_stem"] = target_stem
+            path = organize(path, inbox, **org_kwargs)
         except Exception as e:
             t.notes.append(f"Organize fehlgeschlagen: {e}")
             _nachbearbeitung_fehler(t, "Organize", e)
