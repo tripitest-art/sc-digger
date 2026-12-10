@@ -8,7 +8,13 @@ schaltet nur diesen Weg ab (Timer und Knopf bleiben).
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+import textwrap
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import requests
@@ -300,3 +306,109 @@ def test_zustandsdatei_bleibt_ein_format(tmp_path, monkeypatch):
     assert set(json.loads(datei.read_text(encoding="utf-8"))) == {
         "started_at", "status", "pending", "error"
     }
+
+
+# --- Prozessende: der POST muss den Prozess noch verlassen --------------------------------
+
+class _PostZaehler(BaseHTTPRequestHandler):
+    """Nimmt Wake-POSTs an, antwortet verzögert und hält fest, ob der Aufrufer noch da war."""
+
+    protocol_version = "HTTP/1.0"
+    ergebnisse: list[str] = []
+    verzoegerung_s = 0.6
+
+    def do_POST(self) -> None:  # noqa: N802 (Handler-API)
+        laenge = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(laenge)
+        time.sleep(self.verzoegerung_s)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            self.wfile.flush()
+            self.ergebnisse.append("ok")
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            # Der Aufrufer war beim Antworten weg — der Weckruf hat den Prozess nicht verlassen.
+            self.ergebnisse.append("abgebrochen")
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002 (Signatur der Basisklasse)
+        pass
+
+
+def _post_server() -> tuple[ThreadingHTTPServer, str, type[_PostZaehler]]:
+    handler = type("PostZaehler", (_PostZaehler,), {"ergebnisse": []})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/api/show", handler
+
+
+def test_kurzlebiger_prozess_schickt_den_post_noch_ab(tmp_path, monkeypatch):
+    """CLI-Läufe enden direkt nach dem Einreihen; der Weckruf darf dabei nicht verloren gehen.
+
+    Stellt das Prozessende nach: Subprozess reiht einen Cue-Job ein und beendet sich sofort,
+    der lokale Server antwortet erst danach. Kommt „abgebrochen“ oder gar nichts an, stirbt der
+    POST mit dem Prozess und der Job wartet still auf den nächsten Timer-Slot.
+    """
+    monkeypatch.delenv("SC_DIGGER_WAKE_URL", raising=False)
+    server, url, handler = _post_server()
+    try:
+        cfg = _cfg(tmp_path, wake_url=url)
+        cfg_datei = tmp_path / "cfg.json"
+        cfg_datei.write_text(json.dumps(cfg.raw), encoding="utf-8")
+        skript = tmp_path / "kurzlebig.py"
+        skript.write_text(textwrap.dedent(f"""
+            import json
+            from sc_digger.db import TrackDB, TrackRecord, TrackStatus, enqueue_cue_job
+            from sc_digger.models import Config
+
+            cfg = Config(raw=json.loads(open({str(cfg_datei)!r}, encoding="utf-8").read()))
+            with TrackDB(cfg["state"]["track_db_path"]) as db:
+                track = db.upsert_track(TrackRecord(path="/inbox/a.wav", mtime=1.0, size=1,
+                                                    status=TrackStatus.INBOX))
+                enqueue_cue_job(db, track, cfg=cfg)
+            # Prozess endet hier — wie `embed-backfill` direkt nach dem Einreihen.
+        """), encoding="utf-8")
+        env = {**os.environ}
+        env.pop("SC_DIGGER_WAKE_URL", None)
+        repo = str(Path(__file__).resolve().parents[1])
+        env["PYTHONPATH"] = repo + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        lauf = subprocess.run([sys.executable, str(skript)], env=env, cwd=str(tmp_path),
+                              capture_output=True, text=True, timeout=180)
+        # Dem Server Zeit geben, den abgebrochenen Versuch noch zu verbuchen.
+        for _ in range(200):
+            if handler.ergebnisse:
+                break
+            time.sleep(0.02)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert lauf.returncode == 0, lauf.stderr
+    assert handler.ergebnisse == ["ok"], (
+        f"POST kam nicht vollständig an: {handler.ergebnisse!r}; stderr={lauf.stderr[:500]}"
+    )
+
+
+def test_atexit_haken_wartet_auf_laufenden_weckruf(tmp_path, monkeypatch):
+    """Der Exit-Haken hält den Prozess an, bis der Weckruf durch ist (Ersatz für den Subprozess)."""
+    monkeypatch.delenv("SC_DIGGER_WAKE_URL", raising=False)
+    cfg = _cfg(tmp_path)
+    fertig: list[str] = []
+
+    def post(url, **kwargs):
+        time.sleep(0.3)
+        fertig.append(url)
+        return Resp(200)
+
+    monkeypatch.setattr(workstation, "wake_workstation", lambda url, **_kw: post(url))
+
+    with TrackDB(cfg["state"]["track_db_path"]) as db:
+        assert _cue_job(db, cfg=cfg) is not None
+
+    # Wie beim Prozessende: der Haken kehrt erst zurück, wenn der Weckruf fertig ist.
+    assert workstation.wait_for_pending_wakes(timeout=0.0) is False
+    workstation._flush_wakes_at_exit()
+    assert fertig == [WAKE_URL]
+    assert workstation.wait_for_pending_wakes(timeout=0.0) is True
+    assert not workstation._pending
+

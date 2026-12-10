@@ -9,16 +9,18 @@ oder Fehlern.
 """
 from __future__ import annotations
 
+import atexit
 import json
 import logging
 import os
 import threading
+import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from ..gpu_wake import count_pending_jobs, wake_workstation
+from ..gpu_wake import WAKE_TIMEOUT_S, count_pending_jobs, wake_workstation
 from ..models import Config
 from ..redact import redact
 
@@ -26,10 +28,18 @@ log = logging.getLogger("sc_digger.web.workstation")
 
 DEFAULT_COOLDOWN_S = 300
 
+# Wie lange der Prozess beim Beenden auf einen noch laufenden Weckruf wartet: länger als der
+# HTTP-Timeout des Weckrufs, damit jeder Versuch vorher zu einem Ende kommt.
+WAKE_EXIT_GRACE_S = WAKE_TIMEOUT_S + 10.0
+
 # Ein Weckruf gleichzeitig pro Prozess: beim Einreihen vieler Jobs (Backfill, Nachtlauf)
 # stünden sonst mehrere Threads vor der Zustandsdatei und schickten alle einen Weckruf los,
 # bevor der erste den Cooldown hinterlegt hat.
 _inflight = threading.Lock()
+
+# Laufende Weckruf-Threads dieses Prozesses; der atexit-Haken wartet beim Beenden auf sie.
+_pending: set[threading.Thread] = set()
+_pending_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -212,16 +222,51 @@ def start_run(cfg: Config, *, post: Callable[..., Any] | None = None,
     return request_wake(cfg, post=post, now=now)
 
 
+def _join_pending(timeout: float) -> bool:
+    """Wartet bis zu ``timeout`` s auf alle Weckruf-Threads; True, wenn danach keiner mehr läuft."""
+    ende = time.monotonic() + max(0.0, timeout)
+    with _pending_lock:
+        threads = list(_pending)
+    for thread in threads:
+        thread.join(timeout=max(0.0, ende - time.monotonic()))
+    with _pending_lock:
+        return not _pending
+
+
+def wait_for_pending_wakes(timeout: float = WAKE_EXIT_GRACE_S) -> bool:
+    """Wartet auf laufende Weckrufe dieses Prozesses (für Aufrufer, die das Ende abwarten wollen)."""
+    return _join_pending(timeout)
+
+
+def _flush_wakes_at_exit() -> None:
+    """Hält den Prozess bis zum Ende eines laufenden Weckrufs an — sonst geht der POST verloren.
+
+    Kurzlebige Läufe (CLI ``embed-backfill``, Intake) enden unmittelbar nach dem Einreihen; ein
+    Daemon-Thread stirbt dabei, bevor die Anfrage den Prozess verlässt, und der Job wartet still
+    auf den nächsten Timer-Slot. Der Haken wartet deshalb vor dem Prozessende auf den Weckruf.
+    """
+    if _join_pending(WAKE_EXIT_GRACE_S):
+        return
+    log.warning(
+        "Weckruf beim Prozessende nicht abgeschlossen; der Timer weckt als Sicherheitsnetz"
+    )
+
+
+atexit.register(_flush_wakes_at_exit)
+
+
 def request_wake_in_background(cfg: Config, *, post: Callable[..., Any] | None = None,
                                now: datetime | None = None) -> threading.Thread | None:
     """Stößt den Weckruf in einem Daemon-Thread an und gibt den Thread zurück (None: kein Start).
 
     Gedacht für den Aufruf direkt nach dem Einreihen eines Cue- oder Embedding-Jobs: das
     Einreihen antwortet sofort, die Kaltstart-Latenz der Workstation (35 bis 50 s) läuft im
-    Hintergrund. Kein Start bei ``gpu_wake.trigger_on_enqueue: false``, ohne Wake-Adresse oder
-    wenn in diesem Prozess schon ein Weckruf unterwegs ist (der Cooldown greift erst, wenn der
-    erste Versuch die Zustandsdatei geschrieben hat). Wirft nie: jeder Fehler bleibt eine
-    Warnung im Log.
+    Hintergrund. Der Thread ist ein Daemon, damit ein hängender Proxy den Prozess nicht festhält;
+    der atexit-Haken ``_flush_wakes_at_exit`` wartet beim Beenden auf ihn, damit der POST auch
+    aus einem kurzlebigen Prozess noch rausgeht. Kein Start bei
+    ``gpu_wake.trigger_on_enqueue: false``, ohne Wake-Adresse oder wenn in diesem Prozess schon
+    ein Weckruf unterwegs ist (der Cooldown greift erst, wenn der erste Versuch die Zustandsdatei
+    geschrieben hat). Wirft nie: jeder Fehler bleibt eine Warnung im Log.
     """
     if not trigger_on_enqueue(cfg):
         return None
@@ -232,6 +277,8 @@ def request_wake_in_background(cfg: Config, *, post: Callable[..., Any] | None =
         log.info("Weckruf läuft bereits, kein zweiter beim Einreihen")
         return None
 
+    thread: threading.Thread
+
     def _run() -> None:
         try:
             status, body = request_wake(cfg, post=post, now=now)
@@ -239,12 +286,18 @@ def request_wake_in_background(cfg: Config, *, post: Callable[..., Any] | None =
         except Exception as exc:
             log.warning("Weckruf beim Einreihen fehlgeschlagen (%s)", type(exc).__name__)
         finally:
+            with _pending_lock:
+                _pending.discard(thread)
             _inflight.release()
 
     thread = threading.Thread(target=_run, name="gpu-wake-enqueue", daemon=True)
+    with _pending_lock:
+        _pending.add(thread)
     try:
         thread.start()
     except Exception as exc:
+        with _pending_lock:
+            _pending.discard(thread)
         _inflight.release()
         log.warning("Weckruf beim Einreihen nicht gestartet (%s)", type(exc).__name__)
         return None

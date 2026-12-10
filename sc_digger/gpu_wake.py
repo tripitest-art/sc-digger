@@ -8,7 +8,10 @@ Leerlauf, das Herunterfahren übernimmt das Idle-Skript der Workstation.
 
 Der Timer ist das Sicherheitsnetz. Regelfall ist der Weckruf direkt beim Einreihen eines Jobs
 (``request_wake_after_enqueue`` → ``web.workstation.request_wake_in_background``); beide Wege
-teilen sich Cooldown und Zustandsdatei der Web-Schicht.
+teilen sich Cooldown und Zustandsdatei der Web-Schicht. Der Weckruf läuft in einem Daemon-Thread,
+damit das Einreihen nicht auf den Kaltstart wartet; ein ``atexit``-Haken der Web-Schicht hält
+kurzlebige Prozesse (CLI ``embed-backfill``, Intake) bis zum Ende des POSTs an, sonst ginge der
+Ruf mit dem Prozess verloren.
 
 Die Adresse des Proxys steht nur in der Umgebung (``SC_DIGGER_WAKE_URL``), nie im Repo und nie
 in Log oder Meldung.

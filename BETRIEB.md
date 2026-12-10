@@ -201,6 +201,10 @@ stündlich per Timer als Sicherheitsnetz, falls das Einreihen niemanden erreicht
    (`web/workstation.py`, ein Daemon-Thread). Das Einreihen antwortet unabhängig davon sofort;
    ein Weckfehler steht nur als Warnung im Log, die Jobs bleiben offen und der Timer holt sie.
    Abschalten: `gpu_wake.trigger_on_enqueue: false` — dann wecken nur noch Timer und Knopf.
+   Kurzlebige Läufe (CLI `embed-backfill`, Intake) warten vor dem Prozessende auf den laufenden
+   Weckruf (`atexit`-Haken in `web/workstation.py`), sonst ginge der POST mit dem Prozess
+   verloren; ein solcher Lauf endet deshalb erst, wenn der Proxy geantwortet hat. Klappt das
+   nicht, steht „Weckruf beim Prozessende nicht abgeschlossen“ im Log — dann weckt der Timer.
 2. Stündlich von 07:30 bis 23:30 (`OnCalendar=*-*-* 07..23:30:00`) startet
    `sc-digger-gpu-wake.timer` den Dienst `sc-digger-gpu-wake`. Der zählt die offenen Cue- und
    Embedding-Jobs (`python -m sc_digger.gpu_wake`, im Container; andere Job-Typen zählen nicht).
