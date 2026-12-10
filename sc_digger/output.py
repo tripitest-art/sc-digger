@@ -48,14 +48,15 @@ def _rewind_files(kwargs: dict[str, Any]) -> None:
     files = kwargs.get("files")
     if not isinstance(files, dict):
         return
-    for spec in files.values():
+    for name, spec in files.items():
         candidate = spec[1] if isinstance(spec, tuple) and len(spec) >= 2 else spec
         seek = getattr(candidate, "seek", None)
         if callable(seek):
             try:
                 seek(0)
-            except Exception:
-                pass
+            except Exception as e:
+                log.warning("Datei-Handle %r konnte vor Retry nicht zurückgesetzt werden: %s",
+                            name, type(e).__name__)
 
 
 def telegram_call(token: str, method: str, *, http: str = "post", timeout: int = 20, **kwargs) -> dict:
@@ -398,6 +399,7 @@ def finalize_quality(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | N
         if res is not None:
             # Rekordbox/CDJs weisen 32-Bit-Float-WAVs als "ungültiges Dateiformat" ab.
             # Vor der Normalisierung, weil apply_gain Float-WAVs nicht schreiben kann.
+            can_normalize = True
             if res.suffix.lower() in (".wav", ".aif", ".aiff"):
                 flag_32 = t.quality_report.get("is_32bit_or_float")
                 needs_pcm24 = bool(flag_32) if flag_32 is not None else is_32bit_or_float(res)
@@ -409,10 +411,12 @@ def finalize_quality(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | N
                         t.quality_report["is_32bit_or_float"] = False
                         t.notes.append("32-Bit-Audio für Rekordbox nach 24-Bit PCM konvertiert")
                     else:
+                        can_normalize = False
                         t.notes.append("32-Bit→24-Bit Konvertierung fehlgeschlagen")
                         if "24-Bit-Konvertierung" not in t.problems:
                             t.problems.append("24-Bit-Konvertierung")
-            normalize_inbox_file(res, t.quality_report, cfg)
+            if can_normalize:
+                normalize_inbox_file(res, t.quality_report, cfg)
         return res
     target.mkdir(parents=True, exist_ok=True)
     shutil.move(str(path), str(target / path.name))

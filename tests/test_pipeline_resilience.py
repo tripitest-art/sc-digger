@@ -16,8 +16,12 @@ from sc_digger.health import Health
 from sc_digger.models import Config
 from tests.test_modes import mk
 
-ROOT = Path(__file__).resolve().parents[1]
-CFG = Config.load(ROOT / "config.yaml")
+@pytest.fixture
+def base_cfg() -> Config:
+    return Config({
+        "fingerprint": {"check_downloads": False},
+        "loudness": {"normalize_inbox": False},
+    })
 
 
 # ------------------------------------------------------------------ Redaction & Web-Logging
@@ -55,6 +59,13 @@ def test_redacting_filter_masks_records_even_on_third_party_handler(monkeypatch)
     assert len(records) == 1
     assert "MyWebSecret999" not in records[0]
     assert "***" in records[0]
+
+
+def test_redacting_filter_fails_closed_on_redact_error(monkeypatch):
+    monkeypatch.setattr(redact_mod, "redact", lambda _: (_ for _ in ()).throw(RuntimeError("boom")))
+    record = logging.LogRecord("test", logging.INFO, __file__, 1, "secret %s", ("TOKEN123",), None)
+    assert redact_mod.RedactingFilter().filter(record) is True
+    assert record.getMessage() == "***"
 
 
 def test_web_main_installs_redacting_logging(monkeypatch):
@@ -131,6 +142,16 @@ def test_telegram_call_does_not_retry_on_400(monkeypatch):
     assert len(calls) == 1
 
 
+def test_rewind_files_logs_warning_when_seek_fails(caplog):
+    class _Unseekable:
+        def seek(self, pos: int) -> None:
+            raise OSError("not seekable")
+
+    with caplog.at_level(logging.WARNING, logger="sc_digger.output"):
+        out._rewind_files({"files": {"voice": ("a.ogg", _Unseekable(), "audio/ogg")}})
+    assert any("zurückgesetzt" in r.message and "OSError" in r.message for r in caplog.records)
+
+
 # ------------------------------------------------------------------ download_native isolation
 def test_download_native_uses_isolated_temp_dir_and_cleans_up(tmp_path, monkeypatch):
     inbox = tmp_path / "inbox"
@@ -167,19 +188,19 @@ def test_download_native_handles_missing_scdl_binary_without_raising(tmp_path, m
 
 
 # ------------------------------------------------------------------ finalize_quality error logging + probe reuse
-def test_finalize_quality_logs_exception_and_marks_problem(tmp_path, monkeypatch, caplog):
+def test_finalize_quality_logs_exception_and_marks_problem(tmp_path, monkeypatch, caplog, base_cfg):
     f = tmp_path / "kaputt.wav"
     f.write_bytes(b"kaputt")
     monkeypatch.setattr(out, "check_file", lambda p, cfg: (_ for _ in ()).throw(RuntimeError("ffprobe boom")))
     t = mk(1)
     with caplog.at_level(logging.WARNING, logger="sc_digger.output"):
-        res = out.finalize_quality(t, f, tmp_path, CFG)
+        res = out.finalize_quality(t, f, tmp_path, base_cfg)
     assert res is None
     assert "Qualitätsprüfung" in t.problems
     assert any("ffprobe boom" in r.message for r in caplog.records)
 
 
-def test_finalize_quality_skips_second_ffprobe_when_report_has_is_32bit_flag(tmp_path, monkeypatch):
+def test_finalize_quality_skips_second_ffprobe_when_report_has_is_32bit_flag(tmp_path, monkeypatch, base_cfg):
     f = tmp_path / "ok24.wav"
     f.write_bytes(b"x")
     monkeypatch.setattr(
@@ -192,12 +213,26 @@ def test_finalize_quality_skips_second_ffprobe_when_report_has_is_32bit_flag(tmp
         "is_32bit_or_float",
         lambda p: (_ for _ in ()).throw(AssertionError("Darf keinen zweiten ffprobe-Aufruf starten")),
     )
-    cfg = Config({
-        **CFG.raw,
-        "fingerprint": {"check_downloads": False},
-        "loudness": {"normalize_inbox": False},
-    })
-    assert out.finalize_quality(mk(1), f, tmp_path, cfg) == f
+    assert out.finalize_quality(mk(1), f, tmp_path, base_cfg) == f
+
+
+def test_finalize_quality_skips_normalization_when_pcm24_conversion_fails(tmp_path, monkeypatch, base_cfg):
+    f = tmp_path / "float32.wav"
+    f.write_bytes(b"x")
+    monkeypatch.setattr(
+        out,
+        "check_file",
+        lambda p, cfg: {"ok": True, "clipped": False, "is_32bit_or_float": True},
+    )
+    monkeypatch.setattr(out, "convert_to_pcm24", lambda p: False)
+    monkeypatch.setattr(
+        out,
+        "normalize_inbox_file",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Darf bei fehlgeschlagener Konvertierung nicht normalisieren")),
+    )
+    t = mk(1)
+    assert out.finalize_quality(t, f, tmp_path, base_cfg) == f
+    assert "24-Bit-Konvertierung" in t.problems
 
 
 # ------------------------------------------------------------------ Health WAL + busy_timeout

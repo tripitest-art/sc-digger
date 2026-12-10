@@ -61,7 +61,9 @@ class RedactingFilter(logging.Filter):
                 record.msg = cleaned
                 record.args = None
         except Exception:
-            pass
+            # Fail-closed: im Fehlerfall lieber komplett maskieren als unmaskierte Daten loggen.
+            record.msg = "***"
+            record.args = None
         return True
 
 
