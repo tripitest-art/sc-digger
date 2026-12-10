@@ -34,19 +34,11 @@ from .quality import check_file
 from .rekordbox import (
     _CAMELOT_RE,
     HOT_CUE_LAYOUT_LEGACY,
-    KINDS,
     InboxTrack,
-    VERSION_TYPE_PLAYLISTS,
-    _bpm_sort_key,
-    _camelot_sort_key,
-    _finite_nonneg,
-    _finite_pos,
-    _playlist_folder,
-    _xml_safe,
-    generate_hot_cues,
-    laptop_location,
+    RekordboxExportOptions,
+    build_xml_with_options,
+    write_xml_atomic,
 )
-from .style import classify_track, format_compact_rekordbox_comment
 from .structure import (
     analyze_structure as analyze_structure_segments,
     calculate_breakdown_ratio,
@@ -919,39 +911,9 @@ def _record_to_inbox_track(rec: TrackRecord) -> InboxTrack:
     track.breakdown_s = cues.read_breakdown_tag(p)
     track.breakdown_kind = cues.read_breakdown_kind_tag(p)
     track.drop2_s = cues.read_drop2_tag(p)
+    track.outro_s = cues.read_outro_tag(p)
     track.lufs = rec.lufs
     return track
-
-
-def _append_cue_marks(
-    track_node: ET.Element,
-    track: InboxTrack,
-    *,
-    hot_cues: bool,
-    memory_cues: bool,
-    hot_cue_layout: str = HOT_CUE_LAYOUT_LEGACY,
-    phrase_align: bool = False,
-) -> None:
-    """Hängt Hot- und Memory-Cues als <POSITION_MARK> an den TRACK-Knoten (wie build_xml).
-
-    Chronologisch nach Start; bei gleichem Zeitstempel steht der Hot Cue vor dem Memory Cue.
-    hot_cue_layout/phrase_align werden an generate_hot_cues durchgereicht.
-    """
-    marks: list[tuple[float, int, str, str, tuple[str, str, str] | None]] = []
-    for start_s, pad, name, color in generate_hot_cues(
-        track, layout=hot_cue_layout, phrase_align=phrase_align
-    ):
-        if hot_cues:
-            marks.append((start_s, 0, name, pad, color))
-        if memory_cues:
-            marks.append((start_s, 1, name, "-1", None))
-
-    marks.sort(key=lambda m: (m[0], m[1]))
-    for start_s, _is_memory, name, num, color in marks:
-        mark_attr = {"Name": name, "Type": "0", "Start": f"{start_s:.3f}", "Num": num}
-        if color is not None:
-            mark_attr["Red"], mark_attr["Green"], mark_attr["Blue"] = color
-        ET.SubElement(track_node, "POSITION_MARK", mark_attr)
 
 
 def export_collection_xml(
@@ -1004,126 +966,24 @@ def export_collection_xml(
             continue
         tracks.append(_record_to_inbox_track(rec))
 
-    # Gruppierung/Export über dieselbe Logik wie build_xml, aber ohne Wochen-Playlists.
-    mapped: list[tuple[str, InboxTrack, str]] = []
-    for t in tracks:
-        loc = laptop_location(t.path, path_map)
-        if loc is not None:
-            track_id = str(len(mapped) + 1)
-            mapped.append((track_id, t, loc))
+    # Gruppierung/Export über denselben XML-Builder wie build_xml, aber ohne Wochen-Playlists.
+    opts = RekordboxExportOptions(
+        bpm_bucket_size=_BPM_BUCKET_SIZE if playlists_by_bpm else None,
+        by_key=playlists_by_key,
+        by_version=playlists_by_version,
+        hot_cues=hot_cues,
+        memory_cues=memory_cues,
+        hot_cue_layout=hot_cue_layout,
+        phrase_align_cues=phrase_align_cues,
+        grid_anchor=grid_anchor,
+        compact_style_comments=compact_style_comments,
+        include_weekly_playlists=False,
+    )
+    xml_content, mapped_count = build_xml_with_options(tracks, path_map, opts, dedupe=False)
+    write_xml_atomic(xml_content, target, backup=False, guard_empty_overwrite=False)
 
-    root = ET.Element("DJ_PLAYLISTS", {"Version": "1.0.0"})
-    ET.SubElement(root, "PRODUCT", {"Name": "rekordbox", "Version": "6.0.0", "Company": "Pioneer DJ"})
-
-    coll = ET.SubElement(root, "COLLECTION", {"Entries": str(len(mapped))})
-    for track_id, t, loc in mapped:
-        safe_dur = _finite_nonneg(t.duration_s) or 0.0
-        safe_bpm = _finite_pos(t.bpm)
-        safe_lufs = t.lufs if (t.lufs is not None and math.isfinite(t.lufs)) else None
-        attr = {
-            "TrackID": track_id,
-            "Name": _xml_safe(t.title),
-            "Artist": _xml_safe(t.artist),
-            "Genre": _xml_safe(t.genre),
-            "Kind": KINDS.get(t.path.suffix.lower(), ""),
-            "Size": str(t.size),
-            "TotalTime": str(int(round(safe_dur))),
-            "DateAdded": t.added.strftime("%Y-%m-%d"),
-            "Comments": _xml_safe(t.comment),
-            "Tonality": _xml_safe(t.key),
-            "Location": _xml_safe(loc),
-        }
-        if safe_bpm is not None:
-            attr["AverageBpm"] = f"{safe_bpm:.2f}"
-        if compact_style_comments:
-            analysis = classify_track(bpm=safe_bpm, title=t.title)
-            attr["Comments"] = _xml_safe(format_compact_rekordbox_comment(
-                analysis,
-                bpm=safe_bpm,
-                key_camelot=t.key or None,
-                drop1_s=_finite_nonneg(t.drop_s),
-                drop2_s=_finite_nonneg(t.drop2_s),
-                lufs=safe_lufs,
-            ))
-        track_node = ET.SubElement(coll, "TRACK", attr)
-        # Beatgrid-Anker vor den Cue-Marken, damit er erstes TRACK-Kind bleibt (wie build_xml).
-        kick_s = _finite_nonneg(t.first_kick_s)
-        if grid_anchor and kick_s is not None and safe_bpm is not None:
-            ET.SubElement(track_node, "TEMPO", {
-                "Beginning": f"{kick_s:.3f}",
-                "Bpm": f"{safe_bpm:.2f}",
-                "Metro": "4/4",
-                "Battito": "1",
-            })
-        _append_cue_marks(
-            track_node,
-            t,
-            hot_cues=hot_cues,
-            memory_cues=memory_cues,
-            hot_cue_layout=hot_cue_layout,
-            phrase_align=phrase_align_cues,
-        )
-
-    playlists = ET.SubElement(root, "PLAYLISTS")
-    top = ET.SubElement(playlists, "NODE", {"Type": "0", "Name": "ROOT", "Count": "1"})
-    folder = ET.SubElement(top, "NODE", {"Type": "0", "Name": "sc-digger", "Count": "0"})
-
-    extra_folders = 0
-
-    if playlists_by_bpm:
-        bpm_dict: dict[str, list[str]] = {}
-        for track_id, t, _ in mapped:
-            label = _bpm_bucket(t.bpm, _BPM_BUCKET_SIZE)
-            if label == _bpm_bucket(None, _BPM_BUCKET_SIZE):
-                label = "unbekannt"
-            bpm_dict.setdefault(label, []).append(track_id)
-        if bpm_dict:
-            groups = sorted(bpm_dict.items(), key=lambda kv: _bpm_sort_key(kv[0]))
-            _playlist_folder(folder, "BPM", groups)
-            extra_folders += 1
-
-    if playlists_by_key:
-        key_dict: dict[str, list[str]] = {}
-        for track_id, t, _ in mapped:
-            name = t.key.strip().upper()
-            label = name if _CAMELOT_RE.match(name) else "unbekannt"
-            key_dict.setdefault(label, []).append(track_id)
-        if key_dict:
-            groups = sorted(key_dict.items(), key=lambda kv: _camelot_sort_key(kv[0]))
-            _playlist_folder(folder, "Key", groups)
-            extra_folders += 1
-
-    if playlists_by_version:
-        version_dict: dict[Any, list[str]] = {}
-        for track_id, t, _ in mapped:
-            analysis = classify_track(bpm=t.bpm, title=t.title)
-            version_dict.setdefault(analysis.version_type, []).append(track_id)
-        groups = [(name, version_dict[vt]) for vt, name in VERSION_TYPE_PLAYLISTS if version_dict.get(vt)]
-        if groups:
-            _playlist_folder(folder, "Versionen", groups)
-            extra_folders += 1
-
-    folder.set("Count", str(extra_folders))
-
-    xml_content = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=".", suffix=".xml.tmp")
-    tmp_path = Path(tmp_name)
-    try:
-        with open(fd, "w", encoding="utf-8") as f:
-            f.write(xml_content)
-        os.replace(tmp_path, target)
-    except Exception:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
-        raise
-
-    log.info("Sammlungs-XML geschrieben: %s (%d Tracks)", target, len(mapped))
-    return len(mapped)
+    log.info("Sammlungs-XML geschrieben: %s (%d Tracks)", target, mapped_count)
+    return mapped_count
 
 
 def run_audit(
@@ -1217,30 +1077,21 @@ def run_audit(
             rb_cfg = cfg.raw.get("rekordbox") if isinstance(cfg.raw, dict) else None
             if not isinstance(rb_cfg, dict):
                 rb_cfg = {}
-            hot_cues = rb_cfg.get("cues_as_hotcues", True)
-            hot_cues = True if hot_cues is None else bool(hot_cues)
-            memory_cues = rb_cfg.get("cues_as_memory", True)
-            memory_cues = True if memory_cues is None else bool(memory_cues)
-            raw_layout: Any = rb_cfg.get("hot_cue_layout", HOT_CUE_LAYOUT_LEGACY)
-            hot_cue_layout = raw_layout.strip() if isinstance(raw_layout, str) else ""
-            if not hot_cue_layout:
-                hot_cue_layout = HOT_CUE_LAYOUT_LEGACY
-            grid_anchor = rb_cfg.get("grid_anchor", True)
-            grid_anchor = True if grid_anchor is None else bool(grid_anchor)
+            opts = RekordboxExportOptions.from_config(cfg, require_cues_enabled=False)
             count = export_collection_xml(
                 db,
                 export_xml_path,
                 rb_cfg.get("path_map", {}),
                 collection_dir=coll_dir,
-                hot_cues=hot_cues,
-                memory_cues=memory_cues,
-                hot_cue_layout=hot_cue_layout,
-                phrase_align_cues=bool(rb_cfg.get("cues_phrase_align", False)),
-                grid_anchor=grid_anchor,
-                compact_style_comments=bool(rb_cfg.get("compact_style_comments", False)),
-                playlists_by_bpm=bool(rb_cfg.get("playlists_by_bpm", True)),
-                playlists_by_key=bool(rb_cfg.get("playlists_by_key", True)),
-                playlists_by_version=bool(rb_cfg.get("playlists_by_version", False)),
+                hot_cues=opts.hot_cues,
+                memory_cues=opts.memory_cues,
+                hot_cue_layout=opts.hot_cue_layout,
+                phrase_align_cues=opts.phrase_align_cues,
+                grid_anchor=opts.grid_anchor,
+                compact_style_comments=opts.compact_style_comments,
+                playlists_by_bpm=bool(opts.bpm_bucket_size),
+                playlists_by_key=opts.by_key,
+                playlists_by_version=opts.by_version,
             )
             print(f"\n🎛️  Sammlungs-XML geschrieben: {Path(export_xml_path).resolve()} ({count} Tracks)")
 

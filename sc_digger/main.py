@@ -37,7 +37,14 @@ from .audit import run_audit
 from .cleanup import audit_inbox_duplicates, format_duplicate_report, move_duplicates
 from .cloud import download_cloud
 from .collection import Collection, open_collection
-from .cues import write_breakdown_tag, write_cue_tags, write_drop_tag, write_first_kick_tag
+from .cues import (
+    write_breakdown_tag,
+    write_cue_tags,
+    write_drop2_tag,
+    write_drop_tag,
+    write_first_kick_tag,
+    write_outro_tag,
+)
 from .db import TrackDB
 from .diskguard import check_disk
 from .embeddings import backfill_embedding_jobs, enqueue_embedding_job
@@ -363,24 +370,39 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
             phrase_align = bool((cfg.raw.get("rekordbox") or {}).get("cues_phrase_align", True))
             drop_s = find_drop_start(segments, bpm=t.bpm, first_kick_s=first_kick, phrase_align=phrase_align)
 
+            breakdowns = [s for s in segments if s.kind == "breakdown"]
             breakdown_s: float | None = None
-            first_bd = next((s for s in segments if s.kind == "breakdown"), None)
-            if first_bd is not None:
-                breakdown_s = round(float(first_bd.start_s), 3)
-                if phrase_align and t.bpm is not None and t.bpm > 0 and first_kick is not None:
+            drop2_s: float | None = None
+            outro_s: float | None = None
+            if breakdowns:
+                breakdown_s = round(float(breakdowns[0].start_s), 3)
+            if len(breakdowns) >= 2:
+                drop2_s = round(float(breakdowns[1].end_s), 3)
+            outros = [s for s in segments if s.kind == "outro"]
+            if outros:
+                outro_s = round(float(outros[-1].start_s), 3)
+
+            if phrase_align and t.bpm is not None and t.bpm > 0 and first_kick is not None:
+                if breakdown_s is not None:
                     breakdown_s = quantize_to_phrase(breakdown_s, first_kick, t.bpm)
+                if drop2_s is not None:
+                    drop2_s = quantize_to_phrase(drop2_s, first_kick, t.bpm)
+                if outro_s is not None:
+                    outro_s = quantize_to_phrase(outro_s, first_kick, t.bpm)
 
             if (
                 write_first_kick_tag is _ORIG_WRITE_FIRST_KICK_TAG
                 and write_drop_tag is _ORIG_WRITE_DROP_TAG
                 and write_breakdown_tag is _ORIG_WRITE_BREAKDOWN_TAG
             ):
-                if first_kick is not None or drop_s is not None or breakdown_s is not None:
+                if any(v is not None for v in (first_kick, drop_s, drop2_s, breakdown_s, outro_s)):
                     if not write_cue_tags(
                         path,
                         first_kick_s=first_kick,
                         drop_s=drop_s,
+                        drop2_s=drop2_s,
                         breakdown_s=breakdown_s,
+                        outro_s=outro_s,
                     ):
                         t.notes.append("Cue-Tagging fehlgeschlagen")
                         _problem(t, "Strukturanalyse")
@@ -390,8 +412,12 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
                     write_first_kick_tag(path, first_kick)
                 if drop_s is not None:
                     write_drop_tag(path, drop_s)
+                if drop2_s is not None:
+                    write_drop2_tag(path, drop2_s)
                 if breakdown_s is not None:
                     write_breakdown_tag(path, breakdown_s)
+                if outro_s is not None:
+                    write_outro_tag(path, outro_s)
         except Exception as e:
             t.notes.append(f"Strukturanalyse fehlgeschlagen: {e}")
             _nachbearbeitung_fehler(t, "Strukturanalyse", e)

@@ -1,11 +1,13 @@
 """Rekordbox-XML-Export: Playlists pro Woche aus der Inbox für Rekordbox generieren."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
 import os
 import re
+import sqlite3
 import tempfile
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -239,6 +241,7 @@ _INBOX_EXTRA_TAGS = (
     cues.BREAKDOWN_TAG,
     cues.BREAKDOWN_KIND_TAG,
     cues.DROP2_TAG,
+    cues.OUTRO_TAG,
     "SCDIGGER_LUFS",
 )
 
@@ -251,6 +254,7 @@ def _apply_extra_tags(track: InboxTrack, raw_tags: dict[str, str | None]) -> Inb
     raw_kind = raw_tags.get(cues.BREAKDOWN_KIND_TAG)
     track.breakdown_kind = raw_kind.strip() or None if raw_kind is not None else None
     track.drop2_s = cues._parse_seconds(raw_tags.get(cues.DROP2_TAG))
+    track.outro_s = cues._parse_seconds(raw_tags.get(cues.OUTRO_TAG))
     track.lufs = _parse_lufs(raw_tags.get("SCDIGGER_LUFS"))
     return track
 
@@ -524,6 +528,8 @@ def _legacy_hot_cues(
     if phrase_align and first_kick is not None and _finite_pos(track.bpm) is not None:
         if drop_s is not None:
             drop_s = _phrase_aligned(drop_s, track)
+        if drop2_s is not None:
+            drop2_s = _phrase_aligned(drop2_s, track)
         if breakdown_s is not None:
             breakdown_s = _phrase_aligned(breakdown_s, track)
 
@@ -644,244 +650,311 @@ def generate_hot_cues(
     return _legacy_hot_cues(track, phrase_align=phrase_align)
 
 
-def build_xml(tracks: list[InboxTrack], path_map: dict[str, str], now: datetime | None = None,
-              *, bpm_bucket_size: int | None = None, by_key: bool = False,
-              hot_cues: bool = True, memory_cues: bool = True,
-              by_style: bool = False, by_subgenre: bool = False, by_version: bool = False,
-              style_colors: bool = False, style_comments: bool = False,
-              phrase_align_cues: bool = False, grid_anchor: bool = True,
-              matrix_colors: bool = False, compact_style_comments: bool = False,
-              active_loop: bool = False, phrase_warning: bool = False,
-              active_loop_beats: int = 16, hot_cue_layout: str = "legacy") -> str:
-    """<?xml version="1.0" encoding="UTF-8"?> + DJ_PLAYLISTS Version="1.0.0" mit PRODUCT,
-    COLLECTION und PLAYLISTS. Tracks ohne Location (nicht gemappt) werden weggelassen.
-    COLLECTION Entries = Anzahl; TRACK-Attribute: TrackID (1, 2, … in Eingabereihenfolge), Name,
-    Artist, Genre, Kind, Size, TotalTime (ganze Sekunden, gerundet), DateAdded (YYYY-MM-DD),
-    Comments, Tonality, Location, AverageBpm (f"{bpm:.2f}", nur wenn bpm nicht None).
-    PLAYLISTS: NODE Type="0" Name="ROOT" Count="1" > NODE Type="0" Name="sc-digger" Count=<Kinder>
-    > je Woche NODE Name="KW {Woche:02d}/{Jahr}" Type="1" KeyType="0" Entries=<n> mit
-    ``<TRACK Key="<TrackID>"/>`` in Eingabereihenfolge. Woche/Jahr = ISO-Kalenderwoche von added,
-    neueste Woche zuerst. Alle Attributwerte korrekt XML-maskiert. now: optional, derzeit ungenutzt.
+@dataclass
+class RekordboxExportOptions:
+    """Gebündelte Optionen für den Rekordbox-XML-Export (Inbox und Sammlung)."""
 
-    Bisheriges Verhalten unverändert, solange bpm_bucket_size None/0 und by_key False ist.
-    Zusätzlich, nach den Wochen: Ordner "BPM" (falls bpm_bucket_size gesetzt) und "Key" (falls
-    by_key). Nur gemappte Tracks kommen vor; ohne Tracks wird der jeweilige Ordner weggelassen.
+    bpm_bucket_size: int | None = None
+    by_key: bool = False
+    hot_cues: bool = True
+    memory_cues: bool = True
+    by_style: bool = False
+    by_subgenre: bool = False
+    by_version: bool = False
+    style_colors: bool = False
+    style_comments: bool = False
+    phrase_align_cues: bool = False
+    grid_anchor: bool = True
+    matrix_colors: bool = False
+    compact_style_comments: bool = False
+    active_loop: bool = False
+    phrase_warning: bool = False
+    active_loop_beats: int = 16
+    hot_cue_layout: str = HOT_CUE_LAYOUT_LEGACY
+    stable_track_ids: bool = False
+    include_weekly_playlists: bool = True
 
-    Cues aus first_kick_s/drop_s/breakdown_s: hot_cues=True schreibt je Punkt einen Hot Cue
-    (First Kick = Pad A Num="0" grün, Drop = Pad B Num="1" orange, Breakdown = Pad D Num="3"
-    gelb); memory_cues=True schreibt zusätzlich je Punkt einen Memory Cue (Num="-1") mit
-    gleichem Namen. Die Marken stehen chronologisch nach Start, bei gleichem Zeitstempel zuerst
-    der Hot Cue. Fehlende Cue-Zeitpunkte entfallen; breakdown_kind "groove" ergibt den Namen
-    "Break (Groove)", sonst "Break (Silence)". phrase_align_cues=True richtet Drop und Breakdown
-    vor dem Erzeugen der POSITION_MARK-Elemente per phrase.quantize_to_phrase am 16/32-Beat-
-    Phrasengitter relativ zu first_kick_s aus (nur wenn first_kick_s und bpm vorhanden sind;
-    erster Kick und Standardwert False bleiben unverändert).
+    @classmethod
+    def from_config(
+        cls,
+        cfg: Config,
+        *,
+        require_cues_enabled: bool = True,
+    ) -> RekordboxExportOptions:
+        """Liest Export-Optionen defensiv aus cfg["rekordbox"] und cfg["organize"]."""
+        raw = cfg if isinstance(cfg, dict) else getattr(cfg, "raw", None)
+        rb_cfg = raw.get("rekordbox") if isinstance(raw, dict) else None
+        if not isinstance(rb_cfg, dict):
+            rb_cfg = {}
 
-    hot_cue_layout wählt das Pad-Layout für generate_hot_cues: "legacy" (Standard, bisheriges
-    Verhalten) oder "standard_8pad" (festes Layout A–H mit Main/Late Entry, Drop 1, Percussion
-    Loop bzw. Breakdown, Breakdown, Drop 2, Snare Fill und Outro).
+        org_cfg = raw.get("organize") if isinstance(raw, dict) else None
+        if not isinstance(org_cfg, dict):
+            org_cfg = {}
 
-    Schranz-Matrix (sc_digger.style), optional: style_colors=True setzt am TRACK-Knoten das
-    Colour-Attribut aus recommend_rekordbox_color (ausser "None"); style_comments=True
-    überschreibt Comments mit format_rekordbox_comment und ergänzt bei vorliegendem
-    breakdown_kind " · Break: <Silence|Groove>". matrix_colors=True setzt die Colour nach
-    dem Subgenre (recommend_rekordbox_color(..., by_matrix=True)) und hat Vorrang vor
-    style_colors. compact_style_comments=True überschreibt Comments mit
-    format_compact_rekordbox_comment (kompakt für CDJ/XDJ-Displays, ohne Break-Zusatz) und
-    hat Vorrang vor style_comments. by_style/by_subgenre/by_version
-    ergänzen nach den Wochen und BPM/Key die Ordner "Stile", "Subgenres" und "Versionen"
-    mit je einer Playlist pro nicht leerem Cluster/Subgenre/Versionstyp in fester
-    Reihenfolge; leere Ordner entfallen.
+        bpm_bucket_size: int | None = None
+        if rb_cfg.get("playlists_by_bpm"):
+            raw_size: Any = org_cfg.get("bpm_bucket_size")
+            if isinstance(raw_size, bool) or not isinstance(raw_size, int) or raw_size < 1:
+                raw_size = organize._BPM_BUCKET_SIZE
+            bpm_bucket_size = raw_size
 
-    grid_anchor=True schreibt in jeden TRACK mit first_kick_s >= 0 und bpm > 0 einen
-    Beatgrid-Anker <TEMPO Beginning="{first_kick_s:.3f}" Bpm="{bpm:.2f}" Metro="4/4"
-    Battito="1"/> vor den POSITION_MARK-Kindern: Rekordbox setzt Takt 1/Beat 1 damit exakt
-    auf die Kick-Transient, statt bei 150+ BPM das Raster um ein 16tel zu versetzen.
-    grid_anchor=False oder fehlender Kick/BPM: kein TEMPO-Knoten.
+        raw_hot = rb_cfg.get("cues_as_hotcues", True)
+        raw_mem = rb_cfg.get("cues_as_memory", True)
+        hot_cues = True if raw_hot is None else bool(raw_hot)
+        memory_cues = True if raw_mem is None else bool(raw_mem)
+        if require_cues_enabled and not rb_cfg.get("cues_enabled"):
+            # cues_enabled=False schaltet alle Cue-Marken ab; der Beatgrid-Anker bleibt.
+            hot_cues = False
+            memory_cues = False
 
-    Strategische Memory Cues: Ist drop2_s vorhanden, wird der zweite Drop als Hot Cue
-    (Num="2", Pad C) und/oder Memory Cue (Num="-1") mit Namen "Drop 2" exportiert.
-    phrase_warning=True (und memory_cues=True) setzt für jedes vorhandene drop_s, breakdown_s
-    und drop2_s, das laut phrase.is_off_phrase() außerhalb des 16/32-Beat-Phrasengitters liegt,
-    einen roten Warn-Memory-Cue <POSITION_MARK Name="⚠️ Off-Phrase" Type="0" Num="-1"
-    Red="255" Green="0" Blue="0"/>. active_loop=True fügt bei bpm > 0 und
-    duration_s > active_loop_beats * (60/bpm) vor Track-Ende einen aktiven Memory Loop
-    <POSITION_MARK Name="Active Loop" Type="4" Start="…" End="…" Num="-1" Active="1"/>
-    der Länge active_loop_beats * (60/bpm) hinzu; der Start wird an die 4-Beat-Taktgrenze
-    relativ zu first_kick_s ausgerichtet.
-    """
-    mapped: list[tuple[str, InboxTrack, str]] = []
-    for t in dedupe_by_soundcloud_id(tracks):
-        loc = laptop_location(t.path, path_map)
-        if loc is not None:
-            track_id = str(len(mapped) + 1)
-            mapped.append((track_id, t, loc))
+        raw_grid = rb_cfg.get("grid_anchor", True)
+        grid_anchor = True if raw_grid is None else bool(raw_grid)
 
-    root = ET.Element("DJ_PLAYLISTS", {"Version": "1.0.0"})
-    ET.SubElement(root, "PRODUCT", {"Name": "rekordbox", "Version": "6.0.0", "Company": "Pioneer DJ"})
+        raw_loop_beats: Any = rb_cfg.get("active_loop_beats", 16)
+        if isinstance(raw_loop_beats, bool) or not isinstance(raw_loop_beats, int) \
+                or raw_loop_beats < 1:
+            raw_loop_beats = 16
 
-    coll = ET.SubElement(root, "COLLECTION", {"Entries": str(len(mapped))})
-    for track_id, t, loc in mapped:
-        safe_dur = _finite_nonneg(t.duration_s) or 0.0
-        safe_bpm = _finite_pos(t.bpm)
-        safe_lufs = t.lufs if (t.lufs is not None and math.isfinite(t.lufs)) else None
-        attr = {
-            "TrackID": track_id,
-            "Name": _xml_safe(t.title),
-            "Artist": _xml_safe(t.artist),
-            "Genre": _xml_safe(t.genre),
-            "Kind": KINDS.get(t.path.suffix.lower(), ""),
-            "Size": str(t.size),
-            "TotalTime": str(int(round(safe_dur))),
-            "DateAdded": t.added.strftime("%Y-%m-%d"),
-            "Comments": _xml_safe(t.comment),
-            "Tonality": _xml_safe(t.key),
-            "Location": _xml_safe(loc),
-        }
-        if safe_bpm is not None:
-            attr["AverageBpm"] = f"{safe_bpm:.2f}"
-        if style_colors or style_comments or matrix_colors or compact_style_comments:
-            analysis = classify_track(
+        raw_layout: Any = rb_cfg.get("hot_cue_layout", HOT_CUE_LAYOUT_LEGACY)
+        hot_cue_layout = raw_layout.strip() if isinstance(raw_layout, str) else ""
+        if not hot_cue_layout:
+            hot_cue_layout = HOT_CUE_LAYOUT_LEGACY
+
+        return cls(
+            bpm_bucket_size=bpm_bucket_size,
+            by_key=bool(rb_cfg.get("playlists_by_key", False)),
+            hot_cues=hot_cues,
+            memory_cues=memory_cues,
+            by_style=bool(rb_cfg.get("playlists_by_style", False)),
+            by_subgenre=bool(rb_cfg.get("playlists_by_subgenre", False)),
+            by_version=bool(rb_cfg.get("playlists_by_version", False)),
+            style_colors=bool(rb_cfg.get("style_colors", False)),
+            style_comments=bool(rb_cfg.get("style_comments", False)),
+            phrase_align_cues=bool(rb_cfg.get("cues_phrase_align", False)),
+            grid_anchor=grid_anchor,
+            matrix_colors=bool(rb_cfg.get("matrix_colors", False)),
+            compact_style_comments=bool(rb_cfg.get("compact_style_comments", False)),
+            active_loop=bool(rb_cfg.get("active_loop", False)),
+            phrase_warning=bool(rb_cfg.get("phrase_warning", False)),
+            active_loop_beats=raw_loop_beats,
+            hot_cue_layout=hot_cue_layout,
+            stable_track_ids=bool(rb_cfg.get("stable_track_ids", False)),
+            include_weekly_playlists=True,
+        )
+
+
+def _assign_track_id(
+    track: InboxTrack,
+    loc: str,
+    used_ids: set[str],
+    seq_index: int,
+    *,
+    stable: bool,
+) -> str:
+    """Vergibt eine eindeutige positive Integer-TrackID (sequenziell oder stabil)."""
+    if not stable:
+        tid = str(seq_index)
+        used_ids.add(tid)
+        return tid
+
+    sc_id = soundcloud_id_from_name(track.path.name)
+    if sc_id is not None:
+        try:
+            sc_num = int(sc_id)
+            if sc_num > 0:
+                candidate = str(sc_num)
+                if candidate not in used_ids:
+                    used_ids.add(candidate)
+                    return candidate
+        except ValueError:
+            pass
+
+    digest = hashlib.sha256(loc.encode("utf-8")).digest()
+    val = (int.from_bytes(digest[:4], "big") & 0x7FFFFFFF) or 1
+    while str(val) in used_ids:
+        val = ((val + 1) & 0x7FFFFFFF) or 1
+    tid = str(val)
+    used_ids.add(tid)
+    return tid
+
+
+def _append_track_node(
+    coll: ET.Element,
+    track_id: str,
+    t: InboxTrack,
+    loc: str,
+    opts: RekordboxExportOptions,
+) -> ET.Element:
+    """Hängt einen vollständigen <TRACK>-Knoten inkl. TEMPO und POSITION_MARK an coll."""
+    safe_dur = _finite_nonneg(t.duration_s) or 0.0
+    safe_bpm = _finite_pos(t.bpm)
+    safe_lufs = t.lufs if (t.lufs is not None and math.isfinite(t.lufs)) else None
+    attr = {
+        "TrackID": track_id,
+        "Name": _xml_safe(t.title),
+        "Artist": _xml_safe(t.artist),
+        "Genre": _xml_safe(t.genre),
+        "Kind": KINDS.get(t.path.suffix.lower(), ""),
+        "Size": str(t.size),
+        "TotalTime": str(int(round(safe_dur))),
+        "DateAdded": t.added.strftime("%Y-%m-%d"),
+        "Comments": _xml_safe(t.comment),
+        "Tonality": _xml_safe(t.key),
+        "Location": _xml_safe(loc),
+    }
+    if safe_bpm is not None:
+        attr["AverageBpm"] = f"{safe_bpm:.2f}"
+    if opts.style_colors or opts.style_comments or opts.matrix_colors or opts.compact_style_comments:
+        analysis = classify_track(
+            bpm=safe_bpm,
+            title=t.title,
+            tags=[t.genre] if t.genre else None,
+        )
+        if opts.matrix_colors:
+            color = recommend_rekordbox_color(analysis, by_matrix=True)
+        elif opts.style_colors:
+            color = recommend_rekordbox_color(analysis)
+        else:
+            color = "None"
+        if color != "None":
+            attr["Colour"] = color
+        if opts.compact_style_comments:
+            attr["Comments"] = _xml_safe(format_compact_rekordbox_comment(
+                analysis,
                 bpm=safe_bpm,
-                title=t.title,
-                tags=[t.genre] if t.genre else None,
+                key_camelot=t.key or None,
+                drop1_s=_finite_nonneg(t.drop_s),
+                drop2_s=_finite_nonneg(t.drop2_s),
+                lufs=safe_lufs,
+            ))
+        elif opts.style_comments:
+            comment_txt = format_rekordbox_comment(
+                analysis, bpm=safe_bpm, key_camelot=t.key or None
             )
-            if matrix_colors:
-                color = recommend_rekordbox_color(analysis, by_matrix=True)
-            elif style_colors:
-                color = recommend_rekordbox_color(analysis)
-            else:
-                color = "None"
-            if color != "None":
-                attr["Colour"] = color
-            if compact_style_comments:
-                attr["Comments"] = _xml_safe(format_compact_rekordbox_comment(
-                    analysis,
-                    bpm=safe_bpm,
-                    key_camelot=t.key or None,
-                    drop1_s=_finite_nonneg(t.drop_s),
-                    drop2_s=_finite_nonneg(t.drop2_s),
-                    lufs=safe_lufs,
-                ))
-            elif style_comments:
-                comment_txt = format_rekordbox_comment(
-                    analysis, bpm=safe_bpm, key_camelot=t.key or None
-                )
-                if t.breakdown_kind:
-                    kind = t.breakdown_kind.strip().lower()
-                    kind_label = "Groove" if kind == "groove" else "Silence"
-                    comment_txt = f"{comment_txt} · Break: {kind_label}"
-                attr["Comments"] = _xml_safe(comment_txt)
-        track_node = ET.SubElement(coll, "TRACK", attr)
-        # Beatgrid-Anker vor den Cue-Marken: Rekordbox verankert Takt 1/Beat 1 damit exakt
-        # auf der Kick-Transient (bei 150+ BPM versetzt die Transienten-Erkennung das Raster).
-        kick_s = _finite_nonneg(t.first_kick_s)
-        if grid_anchor and kick_s is not None and safe_bpm is not None:
-            ET.SubElement(track_node, "TEMPO", {
-                "Beginning": f"{kick_s:.3f}",
-                "Bpm": f"{safe_bpm:.2f}",
-                "Metro": "4/4",
-                "Battito": "1",
-            })
-        # Ein Cue-Punkt je vorhandener Zeit: (Start, Hot-Cue-Pad, Name, Farbe).
-        drop_s = _finite_nonneg(t.drop_s)
-        breakdown_s = _finite_nonneg(t.breakdown_s)
-        drop2_s = _finite_nonneg(t.drop2_s)
-        if phrase_align_cues and kick_s is not None and safe_bpm is not None:
-            if drop_s is not None:
-                drop_s = phrase.quantize_to_phrase(drop_s, kick_s, safe_bpm)
-            if breakdown_s is not None:
-                breakdown_s = phrase.quantize_to_phrase(breakdown_s, kick_s, safe_bpm)
+            if t.breakdown_kind:
+                kind = t.breakdown_kind.strip().lower()
+                kind_label = "Groove" if kind == "groove" else "Silence"
+                comment_txt = f"{comment_txt} · Break: {kind_label}"
+            attr["Comments"] = _xml_safe(comment_txt)
 
-        # Die Cue-Punkte selbst erzeugt generate_hot_cues: "legacy" (Standard, rückwärts-
-        # kompatibel) oder "standard_8pad" (festes Pad-Layout A–H).
-        cue_points = generate_hot_cues(t, layout=hot_cue_layout, phrase_align=phrase_align_cues)
+    track_node = ET.SubElement(coll, "TRACK", attr)
 
-        # Chronologisch nach Start; bei gleichem Zeitstempel steht der Hot Cue vor dem Memory Cue.
-        marks: list[tuple[float, int, str, str, tuple[str, str, str] | None]] = []
-        for start_s, pad, name, color in cue_points:
-            if not math.isfinite(start_s) or start_s < 0:
+    # Beatgrid-Anker vor den Cue-Marken: Rekordbox verankert Takt 1/Beat 1 damit exakt
+    # auf der Kick-Transient (bei 150+ BPM versetzt die Transienten-Erkennung das Raster).
+    kick_s = _finite_nonneg(t.first_kick_s)
+    if opts.grid_anchor and kick_s is not None and safe_bpm is not None:
+        ET.SubElement(track_node, "TEMPO", {
+            "Beginning": f"{kick_s:.3f}",
+            "Bpm": f"{safe_bpm:.2f}",
+            "Metro": "4/4",
+            "Battito": "1",
+        })
+
+    # Unquantisierte Roh-Zeitpunkte für phrase_warning aufheben, damit ein durch
+    # phrase_align_cues verschobener Cue den Warn-Check nicht stumm umgeht.
+    raw_drop_s = _finite_nonneg(t.drop_s)
+    raw_breakdown_s = _finite_nonneg(t.breakdown_s)
+    raw_drop2_s = _finite_nonneg(t.drop2_s)
+
+    cue_points = generate_hot_cues(
+        t, layout=opts.hot_cue_layout, phrase_align=opts.phrase_align_cues
+    )
+
+    # Chronologisch nach Start; bei gleichem Zeitstempel steht der Hot Cue vor dem Memory Cue.
+    marks: list[tuple[float, int, str, str, tuple[str, str, str] | None]] = []
+    for start_s, pad, name, color in cue_points:
+        if not math.isfinite(start_s) or start_s < 0:
+            continue
+        if opts.hot_cues:
+            marks.append((start_s, 0, name, pad, color))
+        if opts.memory_cues:
+            marks.append((start_s, 1, name, "-1", None))
+
+    # Warn-Memory-Cues an Strukturbrüchen außerhalb des 16/32-Beat-Phrasengitters (immer Rohwerte!).
+    if opts.phrase_warning and opts.memory_cues and kick_s is not None and safe_bpm is not None:
+        for event_s in (raw_drop_s, raw_breakdown_s, raw_drop2_s):
+            if event_s is None:
                 continue
-            if hot_cues:
-                marks.append((start_s, 0, name, pad, color))
-            if memory_cues:
-                marks.append((start_s, 1, name, "-1", None))
+            if phrase.is_off_phrase(event_s, kick_s, safe_bpm):
+                marks.append((event_s, 1, "⚠️ Off-Phrase", "-1", ("255", "0", "0")))
 
-        # Warn-Memory-Cues an Strukturbrüchen außerhalb des 16/32-Beat-Phrasengitters.
-        if phrase_warning and memory_cues and kick_s is not None and safe_bpm is not None:
-            for event_s in (drop_s, breakdown_s, drop2_s):
-                if event_s is None:
-                    continue
-                if phrase.is_off_phrase(event_s, kick_s, safe_bpm):
-                    marks.append((event_s, 1, "⚠️ Off-Phrase", "-1",
-                                  ("255", "0", "0")))
+    marks.sort(key=lambda m: (m[0], m[1]))
 
-        marks.sort(key=lambda m: (m[0], m[1]))
+    for start_s, _is_memory, name, num, color in marks:
+        mark_attr = {"Name": _xml_safe(name), "Type": "0", "Start": f"{start_s:.3f}", "Num": num}
+        if color is not None:
+            mark_attr["Red"], mark_attr["Green"], mark_attr["Blue"] = color
+        ET.SubElement(track_node, "POSITION_MARK", mark_attr)
 
-        for start_s, _is_memory, name, num, color in marks:
-            mark_attr = {"Name": _xml_safe(name), "Type": "0", "Start": f"{start_s:.3f}", "Num": num}
-            if color is not None:
-                mark_attr["Red"], mark_attr["Green"], mark_attr["Blue"] = color
-            ET.SubElement(track_node, "POSITION_MARK", mark_attr)
+    # Notbremse: aktiver Memory Loop am Track-Ende, an der 4-Beat-Taktgrenze ausgerichtet.
+    if opts.active_loop and safe_bpm is not None and safe_dur > 0:
+        loop_beats = int(opts.active_loop_beats)
+        if loop_beats > 0:
+            beat_s = 60.0 / safe_bpm
+            loop_len = loop_beats * beat_s
+            if safe_dur > loop_len:
+                kick = kick_s if kick_s is not None else 0.0
+                raw_start = safe_dur - loop_len
+                bar_index = math.floor((raw_start - kick) / (4.0 * beat_s))
+                start_s = kick + bar_index * 4.0 * beat_s
+                if start_s < 0.0:
+                    # Bei kurzem Track / spätem First Kick nie negativen Zeitstempel schreiben.
+                    start_s = max(0.0, raw_start)
+                end_s = start_s + loop_len
+                ET.SubElement(track_node, "POSITION_MARK", {
+                    "Name": "Active Loop",
+                    "Type": "4",
+                    "Start": f"{start_s:.3f}",
+                    "End": f"{end_s:.3f}",
+                    "Num": "-1",
+                    "Active": "1",
+                })
 
-        # Notbremse: aktiver Memory Loop am Track-Ende, an der 4-Beat-Taktgrenze ausgerichtet.
-        if active_loop and safe_bpm is not None and safe_dur > 0:
-            loop_beats = int(active_loop_beats)
-            if loop_beats > 0:
-                beat_s = 60.0 / safe_bpm
-                loop_len = loop_beats * beat_s
-                if safe_dur > loop_len:
-                    kick = kick_s if kick_s is not None else 0.0
-                    raw_start = safe_dur - loop_len
-                    bar_index = math.floor((raw_start - kick) / (4.0 * beat_s))
-                    start_s = kick + bar_index * 4.0 * beat_s
-                    if start_s < 0.0:
-                        # Bei kurzem Track / spätem First Kick nie negativen Zeitstempel schreiben.
-                        start_s = max(0.0, raw_start)
-                    end_s = start_s + loop_len
-                    ET.SubElement(track_node, "POSITION_MARK", {
-                        "Name": "Active Loop",
-                        "Type": "4",
-                        "Start": f"{start_s:.3f}",
-                        "End": f"{end_s:.3f}",
-                        "Num": "-1",
-                        "Active": "1",
-                    })
+    return track_node
 
+
+def _build_playlists_node(
+    root: ET.Element,
+    mapped: list[tuple[str, InboxTrack, str]],
+    opts: RekordboxExportOptions,
+) -> ET.Element:
+    """Erzeugt <PLAYLISTS> mit ROOT > sc-digger und allen aktivierten Unterordnern."""
     playlists = ET.SubElement(root, "PLAYLISTS")
     top = ET.SubElement(playlists, "NODE", {"Type": "0", "Name": "ROOT", "Count": "1"})
-
-    weeks_dict: dict[tuple[int, int], list[str]] = {}
-    for track_id, t, _ in mapped:
-        iso = t.added.isocalendar()
-        week_key = (iso[0], iso[1])
-        weeks_dict.setdefault(week_key, []).append(track_id)
-
-    sorted_weeks = sorted(weeks_dict.keys(), reverse=True)
     folder = ET.SubElement(top, "NODE", {
         "Type": "0",
         "Name": "sc-digger",
-        "Count": str(len(sorted_weeks)),
+        "Count": "0",
     })
 
-    for year, week in sorted_weeks:
-        t_ids = weeks_dict[(year, week)]
-        week_node = ET.SubElement(folder, "NODE", {
-            "Name": f"KW {week:02d}/{year}",
-            "Type": "1",
-            "KeyType": "0",
-            "Entries": str(len(t_ids)),
-        })
-        for tid in t_ids:
-            ET.SubElement(week_node, "TRACK", {"Key": tid})
+    week_count = 0
+    if opts.include_weekly_playlists:
+        weeks_dict: dict[tuple[int, int], list[str]] = {}
+        for track_id, t, _ in mapped:
+            iso = t.added.isocalendar()
+            week_key = (iso[0], iso[1])
+            weeks_dict.setdefault(week_key, []).append(track_id)
+
+        sorted_weeks = sorted(weeks_dict.keys(), reverse=True)
+        week_count = len(sorted_weeks)
+        for year, week in sorted_weeks:
+            t_ids = weeks_dict[(year, week)]
+            week_node = ET.SubElement(folder, "NODE", {
+                "Name": f"KW {week:02d}/{year}",
+                "Type": "1",
+                "KeyType": "0",
+                "Entries": str(len(t_ids)),
+            })
+            for tid in t_ids:
+                ET.SubElement(week_node, "TRACK", {"Key": tid})
 
     extra_folders = 0
 
-    if bpm_bucket_size:
+    if opts.bpm_bucket_size:
         bpm_dict: dict[str, list[str]] = {}
         for track_id, t, _ in mapped:
-            label = organize._bpm_bucket(t.bpm, bpm_bucket_size)
-            if label == organize._bpm_bucket(None, bpm_bucket_size):
+            label = organize._bpm_bucket(t.bpm, opts.bpm_bucket_size)
+            if label == organize._bpm_bucket(None, opts.bpm_bucket_size):
                 label = "unbekannt"
             bpm_dict.setdefault(label, []).append(track_id)
         if bpm_dict:
@@ -889,7 +962,7 @@ def build_xml(tracks: list[InboxTrack], path_map: dict[str, str], now: datetime 
             _playlist_folder(folder, "BPM", groups)
             extra_folders += 1
 
-    if by_key:
+    if opts.by_key:
         key_dict: dict[str, list[str]] = {}
         for track_id, t, _ in mapped:
             name = t.key.strip().upper()
@@ -900,8 +973,8 @@ def build_xml(tracks: list[InboxTrack], path_map: dict[str, str], now: datetime 
             _playlist_folder(folder, "Key", groups)
             extra_folders += 1
 
-    if by_style or by_subgenre or by_version:
-        analyses: dict[str, Any] = {}
+    analyses: dict[str, Any] = {}
+    if opts.by_style or opts.by_subgenre or opts.by_version:
         for track_id, t, _ in mapped:
             analyses[track_id] = classify_track(
                 bpm=t.bpm,
@@ -909,7 +982,7 @@ def build_xml(tracks: list[InboxTrack], path_map: dict[str, str], now: datetime 
                 tags=[t.genre] if t.genre else None,
             )
 
-    if by_style:
+    if opts.by_style:
         cluster_dict: dict[StyleCluster, list[str]] = {}
         for track_id, t, _ in mapped:
             cluster_dict.setdefault(analyses[track_id].cluster, []).append(track_id)
@@ -919,7 +992,7 @@ def build_xml(tracks: list[InboxTrack], path_map: dict[str, str], now: datetime 
             _playlist_folder(folder, "Stile", groups)
             extra_folders += 1
 
-    if by_subgenre:
+    if opts.by_subgenre:
         subgenre_dict: dict[Subgenre, list[str]] = {}
         for track_id, t, _ in mapped:
             subgenre_dict.setdefault(analyses[track_id].subgenre, []).append(track_id)
@@ -929,7 +1002,7 @@ def build_xml(tracks: list[InboxTrack], path_map: dict[str, str], now: datetime 
             _playlist_folder(folder, "Subgenres", groups)
             extra_folders += 1
 
-    if by_version:
+    if opts.by_version:
         version_dict: dict[VersionType, list[str]] = {}
         for track_id, t, _ in mapped:
             version_dict.setdefault(analyses[track_id].version_type, []).append(track_id)
@@ -939,40 +1012,453 @@ def build_xml(tracks: list[InboxTrack], path_map: dict[str, str], now: datetime 
             _playlist_folder(folder, "Versionen", groups)
             extra_folders += 1
 
-    folder.set("Count", str(len(sorted_weeks) + extra_folders))
+    folder.set("Count", str(week_count + extra_folders))
+    return playlists
 
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
+
+def build_xml_with_options(
+    tracks: list[InboxTrack],
+    path_map: dict[str, str],
+    opts: RekordboxExportOptions,
+    now: datetime | None = None,
+    *,
+    dedupe: bool = True,
+) -> tuple[str, int]:
+    """Erzeugt Rekordbox-XML aus tracks + Optionen und gibt (xml_str, mapped_count) zurück."""
+    source_tracks = dedupe_by_soundcloud_id(tracks) if dedupe else tracks
+    mapped: list[tuple[str, InboxTrack, str]] = []
+    used_ids: set[str] = set()
+    for t in source_tracks:
+        loc = laptop_location(t.path, path_map)
+        if loc is not None:
+            track_id = _assign_track_id(
+                t, loc, used_ids, len(mapped) + 1, stable=opts.stable_track_ids
+            )
+            mapped.append((track_id, t, loc))
+
+    root = ET.Element("DJ_PLAYLISTS", {"Version": "1.0.0"})
+    ET.SubElement(root, "PRODUCT", {"Name": "rekordbox", "Version": "6.0.0", "Company": "Pioneer DJ"})
+
+    coll = ET.SubElement(root, "COLLECTION", {"Entries": str(len(mapped))})
+    for track_id, t, loc in mapped:
+        _append_track_node(coll, track_id, t, loc, opts)
+
+    _build_playlists_node(root, mapped, opts)
+
+    xml_str = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
+    return xml_str, len(mapped)
+
+
+def build_xml(tracks: list[InboxTrack], path_map: dict[str, str], now: datetime | None = None,
+              *, bpm_bucket_size: int | None = None, by_key: bool = False,
+              hot_cues: bool = True, memory_cues: bool = True,
+              by_style: bool = False, by_subgenre: bool = False, by_version: bool = False,
+              style_colors: bool = False, style_comments: bool = False,
+              phrase_align_cues: bool = False, grid_anchor: bool = True,
+              matrix_colors: bool = False, compact_style_comments: bool = False,
+              active_loop: bool = False, phrase_warning: bool = False,
+              active_loop_beats: int = 16, hot_cue_layout: str = "legacy",
+              stable_track_ids: bool = False,
+              include_weekly_playlists: bool = True) -> str:
+    """<?xml version="1.0" encoding="UTF-8"?> + DJ_PLAYLISTS Version="1.0.0" mit PRODUCT,
+    COLLECTION und PLAYLISTS. Tracks ohne Location (nicht gemappt) werden weggelassen.
+    COLLECTION Entries = Anzahl; TRACK-Attribute: TrackID (1, 2, … in Eingabereihenfolge,
+    bei stable_track_ids=True deterministisch über sc_id/Location), Name,
+    Artist, Genre, Kind, Size, TotalTime (ganze Sekunden, gerundet), DateAdded (YYYY-MM-DD),
+    Comments, Tonality, Location, AverageBpm (f"{bpm:.2f}", nur wenn bpm nicht None).
+    PLAYLISTS: NODE Type="0" Name="ROOT" Count="1" > NODE Type="0" Name="sc-digger" Count=<Kinder>
+    > je Woche NODE Name="KW {Woche:02d}/{Jahr}" Type="1" KeyType="0" Entries=<n> mit
+    ``<TRACK Key="<TrackID>"/>`` in Eingabereihenfolge. Woche/Jahr = ISO-Kalenderwoche von added,
+    neueste Woche zuerst. Alle Attributwerte korrekt XML-maskiert. now: optional, derzeit ungenutzt.
+    """
+    opts = RekordboxExportOptions(
+        bpm_bucket_size=bpm_bucket_size,
+        by_key=by_key,
+        hot_cues=hot_cues,
+        memory_cues=memory_cues,
+        by_style=by_style,
+        by_subgenre=by_subgenre,
+        by_version=by_version,
+        style_colors=style_colors,
+        style_comments=style_comments,
+        phrase_align_cues=phrase_align_cues,
+        grid_anchor=grid_anchor,
+        matrix_colors=matrix_colors,
+        compact_style_comments=compact_style_comments,
+        active_loop=active_loop,
+        phrase_warning=phrase_warning,
+        active_loop_beats=active_loop_beats,
+        hot_cue_layout=hot_cue_layout,
+        stable_track_ids=stable_track_ids,
+        include_weekly_playlists=include_weekly_playlists,
+    )
+    xml_str, _ = build_xml_with_options(tracks, path_map, opts, now=now, dedupe=True)
+    return xml_str
+
+
+def _collection_entries_count(root: ET.Element) -> int:
+    """Liest COLLECTION/@Entries (Fallback auf Anzahl der TRACK-Elemente)."""
+    coll = root.find("COLLECTION")
+    if coll is None:
+        return 0
+    raw_entries = coll.get("Entries")
+    if raw_entries is not None:
+        try:
+            return int(raw_entries)
+        except ValueError:
+            pass
+    return len(coll.findall("TRACK"))
+
+
+def write_xml_atomic(
+    xml_content: str,
+    xml_path: Path,
+    *,
+    backup: bool = True,
+    guard_empty_overwrite: bool = True,
+) -> Path:
+    """Validiert xml_content, sichert optional eine bestehende Datei nach .bak und schreibt atomar.
+
+    1. Parst xml_content vor jedem Dateizugriff per ET.fromstring (ungültig -> ValueError).
+    2. Bei guard_empty_overwrite=True: existiert xml_path bereits mit Entries > 0 und hat das
+       neue XML Entries == 0 -> ValueError (schützt vor leerem Export bei ungemounteter Inbox).
+    3. Schreibt UTF-8 in eine versteckte Temp-Datei im Zielordner + flush + os.fsync.
+    4. Bei backup=True und existierender xml_path: kopiert bestehende Datei atomar nach <xml_path>.bak.
+    5. Ersetzt xml_path atomar per os.replace und räumt Temp-Dateien im finally auf.
+    """
+    xml_path = Path(xml_path)
+    try:
+        new_root = ET.fromstring(xml_content)
+    except ET.ParseError as e:
+        raise ValueError(f"Ungültiges XML: {e}") from e
+
+    if guard_empty_overwrite and xml_path.is_file():
+        new_entries = _collection_entries_count(new_root)
+        if new_entries == 0:
+            try:
+                existing_content = xml_path.read_text(encoding="utf-8-sig")
+                existing_root = ET.fromstring(existing_content.lstrip("\ufeff"))
+                existing_entries = _collection_entries_count(existing_root)
+            except Exception:
+                existing_entries = 0
+            if existing_entries > 0:
+                raise ValueError(
+                    f"Empty-Overwrite-Guard: bestehende XML {xml_path} enthält "
+                    f"{existing_entries} Tracks, neuer Export ist leer"
+                )
+
+    target_dir = xml_path.parent
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    tmp_path: Path | None = None
+    bak_tmp_path: Path | None = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(dir=target_dir, prefix=".", suffix=".xml.tmp")
+        tmp_path = Path(tmp_name)
+        with open(fd, "w", encoding="utf-8") as f:
+            f.write(xml_content)
+            f.flush()
+            os.fsync(f.fileno())
+
+        if backup and xml_path.is_file():
+            bak_path = xml_path.with_name(xml_path.name + ".bak")
+            bak_fd, bak_tmp_name = tempfile.mkstemp(
+                dir=target_dir, prefix=".", suffix=".bak.tmp"
+            )
+            bak_tmp_path = Path(bak_tmp_name)
+            existing_bytes = xml_path.read_bytes()
+            with open(bak_fd, "wb") as bf:
+                bf.write(existing_bytes)
+                bf.flush()
+                os.fsync(bf.fileno())
+            os.replace(bak_tmp_path, bak_path)
+            bak_tmp_path = None
+
+        os.replace(tmp_path, xml_path)
+        tmp_path = None
+        return xml_path
+    finally:
+        for leftover in (tmp_path, bak_tmp_path):
+            if leftover is not None and leftover.exists():
+                try:
+                    leftover.unlink()
+                except OSError:
+                    pass
+
+
+def _copy_element(elem: ET.Element) -> ET.Element:
+    """Tiefe Kopie eines ET.Element ohne ElementTree-Mutationen am Original."""
+    return ET.fromstring(ET.tostring(elem, encoding="unicode"))
+
+
+def _collect_referenced_keys(node: ET.Element, out: list[str]) -> None:
+    """Sammelt alle <TRACK Key="..."/>-Werte innerhalb eines Playlist-Knotens in Reihenfolge."""
+    for child in node:
+        if child.tag == "TRACK":
+            key = child.get("Key")
+            if key:
+                out.append(key)
+        elif child.tag == "NODE":
+            _collect_referenced_keys(child, out)
+
+
+def _remap_playlist_node(node: ET.Element, id_map: dict[str, str]) -> None:
+    """Schreibt <TRACK Key="..."/> in node rekursiv um und aktualisiert Entries."""
+    if node.get("Type") == "1":
+        kept_children: list[ET.Element] = []
+        for child in list(node):
+            if child.tag == "TRACK":
+                old_key = child.get("Key") or ""
+                new_key = id_map.get(old_key)
+                if new_key is not None:
+                    child.set("Key", new_key)
+                    kept_children.append(child)
+            else:
+                kept_children.append(child)
+        node[:] = kept_children
+        node.set("Entries", str(sum(1 for c in kept_children if c.tag == "TRACK")))
+        return
+
+    for child in node:
+        if child.tag == "NODE":
+            _remap_playlist_node(child, id_map)
+
+
+def merge_rekordbox_xml(new_xml: str, existing_xml: str) -> str:
+    """Führt eine bestehende Rekordbox-XML mit dem neuen sc-digger-Export zusammen.
+
+    Behält alle Nicht-sc-digger-Ordner/-Playlists unter ROOT und deren zugehörige TRACKs
+    (gematcht über Location), ersetzt den Ordner sc-digger komplett durch den neuen Stand,
+    remappt alle TrackIDs/Keys kollisionsfrei und aktualisiert COLLECTION/@Entries & ROOT/@Count.
+    """
+    new_root = ET.fromstring(new_xml.lstrip("\ufeff"))
+    old_root = ET.fromstring(existing_xml.lstrip("\ufeff"))
+
+    new_coll = new_root.find("COLLECTION")
+    old_coll = old_root.find("COLLECTION")
+    if new_coll is None:
+        return new_xml
+
+    merged_root = ET.Element("DJ_PLAYLISTS", new_root.attrib or {"Version": "1.0.0"})
+    product = new_root.find("PRODUCT")
+    if product is not None:
+        merged_root.append(_copy_element(product))
+    else:
+        ET.SubElement(merged_root, "PRODUCT", {
+            "Name": "rekordbox", "Version": "6.0.0", "Company": "Pioneer DJ"
+        })
+
+    merged_coll = ET.SubElement(merged_root, "COLLECTION", {"Entries": "0"})
+
+    used_ids: set[str] = set()
+    loc_to_final_id: dict[str, str] = {}
+    next_seq = 1
+
+    def _next_free_id() -> str:
+        nonlocal next_seq
+        while str(next_seq) in used_ids:
+            next_seq += 1
+        tid = str(next_seq)
+        next_seq += 1
+        used_ids.add(tid)
+        return tid
+
+    # 1. Alle neuen sc-digger-Tracks übernehmen und ihre TrackIDs registrieren.
+    new_id_map: dict[str, str] = {}
+    for track_el in new_coll.findall("TRACK"):
+        copied = _copy_element(track_el)
+        orig_id = copied.get("TrackID") or ""
+        if orig_id and orig_id not in used_ids:
+            final_id = orig_id
+            used_ids.add(final_id)
+        else:
+            final_id = _next_free_id()
+        copied.set("TrackID", final_id)
+        if orig_id:
+            new_id_map[orig_id] = final_id
+        loc = copied.get("Location") or ""
+        if loc:
+            loc_to_final_id[loc] = final_id
+        merged_coll.append(copied)
+
+    # 2. Bestehende Nicht-sc-digger-Playlists und deren referenzierte Tracks sammeln.
+    old_tracks_by_id: dict[str, ET.Element] = {}
+    if old_coll is not None:
+        for track_el in old_coll.findall("TRACK"):
+            tid = track_el.get("TrackID")
+            if tid:
+                old_tracks_by_id[tid] = track_el
+
+    old_playlists_root = old_root.find("PLAYLISTS/NODE[@Name='ROOT']")
+    kept_foreign_nodes: list[ET.Element] = []
+    referenced_old_ids: list[str] = []
+    if old_playlists_root is not None:
+        for node in old_playlists_root.findall("NODE"):
+            if node.get("Name") == "sc-digger":
+                continue
+            node_copy = _copy_element(node)
+            kept_foreign_nodes.append(node_copy)
+            _collect_referenced_keys(node_copy, referenced_old_ids)
+
+    old_id_map: dict[str, str] = {}
+    for old_tid in referenced_old_ids:
+        if old_tid in old_id_map:
+            continue
+        old_track = old_tracks_by_id.get(old_tid)
+        if old_track is None:
+            continue
+        loc = old_track.get("Location") or ""
+        if loc and loc in loc_to_final_id:
+            old_id_map[old_tid] = loc_to_final_id[loc]
+            continue
+        copied = _copy_element(old_track)
+        if old_tid not in used_ids:
+            final_id = old_tid
+            used_ids.add(final_id)
+        else:
+            final_id = _next_free_id()
+        copied.set("TrackID", final_id)
+        if loc:
+            loc_to_final_id[loc] = final_id
+        old_id_map[old_tid] = final_id
+        merged_coll.append(copied)
+
+    merged_coll.set("Entries", str(len(merged_coll.findall("TRACK"))))
+
+    # 3. PLAYLISTS neu zusammensetzen: zuerst Fremd-Playlists, dann aktueller sc-digger-Ordner.
+    merged_playlists = ET.SubElement(merged_root, "PLAYLISTS")
+    merged_top = ET.SubElement(merged_playlists, "NODE", {
+        "Type": "0", "Name": "ROOT", "Count": "0"
+    })
+
+    for foreign_node in kept_foreign_nodes:
+        _remap_playlist_node(foreign_node, old_id_map)
+        merged_top.append(foreign_node)
+
+    new_sc_folder = new_root.find("PLAYLISTS/NODE[@Name='ROOT']/NODE[@Name='sc-digger']")
+    if new_sc_folder is not None:
+        sc_copy = _copy_element(new_sc_folder)
+        _remap_playlist_node(sc_copy, new_id_map)
+        merged_top.append(sc_copy)
+
+    merged_top.set("Count", str(len(merged_top.findall("NODE"))))
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(merged_root, encoding="unicode")
+
+
+def enrich_tracks_from_db(
+    tracks: list[InboxTrack],
+    track_db_path: Path | str | None,
+) -> None:
+    """Ergänzt fehlende Cue-/LUFS-Felder an tracks rein lesend aus der TrackDB (wirft nie)."""
+    if not tracks or track_db_path is None:
+        return
+    db_path = Path(track_db_path)
+    if not db_path.is_file():
+        return
+
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(tracks)").fetchall()}
+        if "path" not in cols:
+            return
+        select_cols = ["path"]
+        if "rb_cues" in cols:
+            select_cols.append("rb_cues")
+        if "lufs" in cols:
+            select_cols.append("lufs")
+        if len(select_cols) == 1:
+            return
+
+        by_path: dict[str, InboxTrack] = {}
+        for t in tracks:
+            by_path[str(t.path)] = t
+            try:
+                by_path.setdefault(str(t.path.resolve()), t)
+            except OSError:
+                pass
+
+        path_keys = list(by_path.keys())
+        rows_by_path: dict[str, sqlite3.Row] = {}
+        chunk_size = 500
+        for idx in range(0, len(path_keys), chunk_size):
+            chunk = path_keys[idx:idx + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            sql = f"SELECT {', '.join(select_cols)} FROM tracks WHERE path IN ({placeholders})"
+            for row in conn.execute(sql, chunk).fetchall():
+                rows_by_path[row["path"]] = row
+
+        for t in tracks:
+            row = rows_by_path.get(str(t.path))
+            if row is None:
+                try:
+                    row = rows_by_path.get(str(t.path.resolve()))
+                except OSError:
+                    row = None
+            if row is None:
+                continue
+
+            if "lufs" in cols and t.lufs is None:
+                lufs_val = row["lufs"]
+                if lufs_val is not None:
+                    try:
+                        f_lufs = float(lufs_val)
+                        if math.isfinite(f_lufs):
+                            t.lufs = f_lufs
+                    except (TypeError, ValueError):
+                        pass
+
+            if "rb_cues" in cols and row["rb_cues"]:
+                try:
+                    cue_list = json.loads(row["rb_cues"])
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(cue_list, list):
+                    continue
+                for entry in cue_list:
+                    if not isinstance(entry, dict):
+                        continue
+                    name = str(entry.get("name") or "").strip().lower()
+                    raw_time = entry.get("time") if entry.get("time") is not None else entry.get("start")
+                    val = _finite_nonneg(raw_time)
+                    if val is None:
+                        continue
+                    if name in ("first kick", "main entry") and t.first_kick_s is None:
+                        t.first_kick_s = val
+                    elif name in ("drop", "drop 1") and t.drop_s is None:
+                        t.drop_s = val
+                    elif name == "drop 2" and t.drop2_s is None:
+                        t.drop2_s = val
+                    elif name.startswith("break"):
+                        if t.breakdown_s is None:
+                            t.breakdown_s = val
+                        if t.breakdown_kind is None:
+                            if "groove" in name:
+                                t.breakdown_kind = "groove"
+                            elif "silence" in name:
+                                t.breakdown_kind = "silence"
+                    elif name == "outro" and t.outro_s is None:
+                        t.outro_s = val
+    except Exception as e:
+        log.debug("DB-Anreicherung für Rekordbox-XML übersprungen: %s", e)
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def write_rekordbox_xml(cfg: Config) -> Path | None:
-    """Liest cfg["rekordbox"] (xml_enabled, xml_path, path_map, playlists_by_bpm, playlists_by_key)
-    und download.inbox_dir.
+    """Liest cfg["rekordbox"] und download.inbox_dir und schreibt die Rekordbox-XML atomar.
 
     xml_enabled falsch/fehlt -> None. xml_path innerhalb von download.collection_dir -> log.warning,
-    None, nichts geschrieben (Goldene Regel 4). Sonst scan_inbox + build_xml und atomar schreiben:
-    Temp-Datei im Zielordner (Name beginnt mit ".") + os.replace, UTF-8. Rückgabe: Zielpfad.
-    playlists_by_bpm (bool, fehlt -> False): build_xml mit bpm_bucket_size = organize.bpm_bucket_size;
-    ist der Wert kein int >= 1 (oder fehlt der Abschnitt), gilt 5. playlists_by_key (bool, fehlt ->
-    False): by_key=True. cues_as_hotcues (bool, fehlt -> True): Hot Cues schreiben; cues_as_memory
-    (bool, fehlt -> True): Memory Cues schreiben. cues_enabled False -> gar keine Cue-Marken
-    (drop_s, breakdown_s und breakdown_kind werden verworfen); first_kick_s bleibt erhalten,
-    weil der Beatgrid-Anker (grid_anchor) unabhängig von den Cue-Marken gesetzt wird.
-    cues_phrase_align (bool, fehlt -> False): Drop und Breakdown vor dem Export auf das
-    16/32-Beat-Phrasengitter ausrichten (build_xml phrase_align_cues).
-    grid_anchor (bool, fehlt/None -> True): Beatgrid-Anker <TEMPO> an first_kick_s schreiben
-    (build_xml grid_anchor).
-    style_colors/style_comments (bool, fehlt -> False): Track-Farbe bzw. -Kommentar nach
-    Versionstyp (build_xml). matrix_colors (bool, fehlt -> False): Track-Farbe nach
-    Schranz-Matrix (Vorrang vor style_colors). compact_style_comments (bool, fehlt -> False):
-    kompakter Display-Kommentar (Vorrang vor style_comments).
-    phrase_warning (bool, fehlt -> False): rote Warn-Memory-Cues "⚠️ Off-Phrase" an
-    Off-Phrase-Drops/Breakdowns (build_xml). active_loop (bool, fehlt -> False): aktiver
-    Memory Loop am Track-Ende (Notbremse). active_loop_beats (int >= 1, fehlt/ungültig -> 16):
-    Länge des Notbremsen-Loops in Beats. hot_cue_layout (str, fehlt/leer -> "legacy"): Pad-
-    Layout der Hot Cues ("legacy" oder "standard_8pad", build_xml).
-    Jeder Fehler -> log.warning, Temp-Datei entfernen, None. Wirft nie.
+    None, nichts geschrieben (Goldene Regel 4). Nutzt RekordboxExportOptions.from_config(cfg),
+    enrich_tracks_from_db (rekordbox.enrich_from_db, Standard True), optional merge_rekordbox_xml
+    (rekordbox.merge_existing_xml, Standard False) und write_xml_atomic (xml_backup,
+    xml_guard_empty_overwrite). Jeder Fehler -> log.warning, None. Wirft nie.
     """
-    tmp_path: Path | None = None
     try:
         try:
             rb_cfg = cfg["rekordbox"]
@@ -1018,91 +1504,69 @@ def write_rekordbox_xml(cfg: Config) -> Path | None:
         path_map = rb_cfg.get("path_map", {})
         tracks = scan_inbox(inbox_dir)
 
+        if bool(rb_cfg.get("enrich_from_db", True)):
+            raw_cfg = cfg if isinstance(cfg, dict) else getattr(cfg, "raw", None)
+            raw_state = raw_cfg.get("state") if isinstance(raw_cfg, dict) else None
+            track_db_path = raw_state.get("track_db_path") if isinstance(raw_state, dict) else None
+            enrich_tracks_from_db(tracks, track_db_path)
+
         if not rb_cfg.get("cues_enabled"):
-            # Kein Cue-Export: Drop/Breakdown verwerfen. first_kick_s bleibt erhalten, weil der
-            # Beatgrid-Anker (grid_anchor) unabhängig von den Cue-Marken gesetzt wird.
+            # Kein Cue-Export: Drop/Breakdown/Outro verwerfen. first_kick_s bleibt erhalten,
+            # weil der Beatgrid-Anker (grid_anchor) unabhängig von den Cue-Marken gesetzt wird.
             for t in tracks:
                 t.drop_s = None
+                t.drop2_s = None
                 t.breakdown_s = None
                 t.breakdown_kind = None
+                t.outro_s = None
 
-        bpm_bucket_size: int | None = None
-        if rb_cfg.get("playlists_by_bpm"):
-            raw_size: Any = None
+        opts = RekordboxExportOptions.from_config(cfg, require_cues_enabled=True)
+
+        xml_content = build_xml(
+            tracks,
+            path_map,
+            bpm_bucket_size=opts.bpm_bucket_size,
+            by_key=opts.by_key,
+            hot_cues=opts.hot_cues,
+            memory_cues=opts.memory_cues,
+            by_style=opts.by_style,
+            by_subgenre=opts.by_subgenre,
+            by_version=opts.by_version,
+            style_colors=opts.style_colors,
+            style_comments=opts.style_comments,
+            phrase_align_cues=opts.phrase_align_cues,
+            grid_anchor=opts.grid_anchor,
+            matrix_colors=opts.matrix_colors,
+            compact_style_comments=opts.compact_style_comments,
+            active_loop=opts.active_loop,
+            phrase_warning=opts.phrase_warning,
+            active_loop_beats=opts.active_loop_beats,
+            hot_cue_layout=opts.hot_cue_layout,
+            stable_track_ids=opts.stable_track_ids,
+            include_weekly_playlists=opts.include_weekly_playlists,
+        )
+
+        if bool(rb_cfg.get("merge_existing_xml", False)) and xml_path.is_file():
             try:
-                raw_size = cfg["organize"].get("bpm_bucket_size")
-            except (KeyError, TypeError, AttributeError):
-                raw_size = None
-            if isinstance(raw_size, bool) or not isinstance(raw_size, int) or raw_size < 1:
-                raw_size = organize._BPM_BUCKET_SIZE
-            bpm_bucket_size = raw_size
+                existing_xml = xml_path.read_text(encoding="utf-8-sig")
+                xml_content = merge_rekordbox_xml(xml_content, existing_xml)
+            except Exception as e:
+                log.warning("Merge mit bestehender Rekordbox-XML fehlgeschlagen (%s): %s", xml_path, e)
+                return None
 
-        by_key = bool(rb_cfg.get("playlists_by_key"))
-
-        by_style = bool(rb_cfg.get("playlists_by_style"))
-        by_subgenre = bool(rb_cfg.get("playlists_by_subgenre"))
-        by_version = bool(rb_cfg.get("playlists_by_version"))
-        style_colors = bool(rb_cfg.get("style_colors"))
-        style_comments = bool(rb_cfg.get("style_comments"))
-        matrix_colors = bool(rb_cfg.get("matrix_colors"))
-        compact_style_comments = bool(rb_cfg.get("compact_style_comments"))
-
-        hot_cues = rb_cfg.get("cues_as_hotcues", True)
-        memory_cues = rb_cfg.get("cues_as_memory", True)
-        hot_cues = True if hot_cues is None else bool(hot_cues)
-        memory_cues = True if memory_cues is None else bool(memory_cues)
-        if not rb_cfg.get("cues_enabled"):
-            # cues_enabled=False schaltet alle Cue-Marken ab; der Beatgrid-Anker bleibt.
-            hot_cues = False
-            memory_cues = False
-        phrase_align_cues = bool(rb_cfg.get("cues_phrase_align", False))
-
-        grid_anchor = rb_cfg.get("grid_anchor", True)
-        grid_anchor = True if grid_anchor is None else bool(grid_anchor)
-
-        phrase_warning = bool(rb_cfg.get("phrase_warning", False))
-        active_loop = bool(rb_cfg.get("active_loop", False))
-        raw_loop_beats: Any = rb_cfg.get("active_loop_beats", 16)
-        if isinstance(raw_loop_beats, bool) or not isinstance(raw_loop_beats, int) \
-                or raw_loop_beats < 1:
-            raw_loop_beats = 16
-
-        # Pad-Layout der Hot Cues: fehlt/leer -> "legacy" (rückwärtskompatibel).
-        raw_layout: Any = rb_cfg.get("hot_cue_layout", "legacy")
-        hot_cue_layout = raw_layout.strip() if isinstance(raw_layout, str) else ""
-        if not hot_cue_layout:
-            hot_cue_layout = "legacy"
-
-        xml_content = build_xml(tracks, path_map, bpm_bucket_size=bpm_bucket_size, by_key=by_key,
-                                hot_cues=hot_cues, memory_cues=memory_cues,
-                                by_style=by_style, by_subgenre=by_subgenre, by_version=by_version,
-                                style_colors=style_colors, style_comments=style_comments,
-                                phrase_align_cues=phrase_align_cues, grid_anchor=grid_anchor,
-                                matrix_colors=matrix_colors,
-                                compact_style_comments=compact_style_comments,
-                                active_loop=active_loop, phrase_warning=phrase_warning,
-                                active_loop_beats=raw_loop_beats,
-                                hot_cue_layout=hot_cue_layout)
-
-        target_dir = xml_path.parent
-        target_dir.mkdir(parents=True, exist_ok=True)
-
-        fd, tmp_name = tempfile.mkstemp(dir=target_dir, prefix=".", suffix=".xml.tmp")
-        tmp_path = Path(tmp_name)
-        with open(fd, "w", encoding="utf-8") as f:
-            f.write(xml_content)
-
-        os.replace(tmp_path, xml_path)
+        backup = bool(rb_cfg.get("xml_backup", True))
+        guard_empty = bool(rb_cfg.get("xml_guard_empty_overwrite", True))
+        write_xml_atomic(
+            xml_content,
+            xml_path,
+            backup=backup,
+            guard_empty_overwrite=guard_empty,
+        )
         log.info("Rekordbox-XML geschrieben: %s (%d Tracks)", xml_path, len(tracks))
         return xml_path
 
     except Exception as e:
         log.warning("Fehler beim Erzeugen der Rekordbox-XML: %s", e)
-        if tmp_path is not None and tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
         return None
 
 
