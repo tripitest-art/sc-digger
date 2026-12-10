@@ -265,6 +265,33 @@ FIELDS: tuple[Field, ...] = (
     _f("cues.auto_queue", "bool", "Cue-Jobs automatisch einreihen",
        "Für jeden neuen Inbox-Track einen Cue-Job (JobType.CUES) für den GPU-Worker einreihen; "
        "der Worker lädt die Datei über die Job-API und meldet First Kick, Drops und Breakdown zurück."),
+    _f("cues.bpm_min", "int", "Cue-BPM Minimum",
+       "Untere Grenze des Beat-/Bar-Grid-BPM-Fensters für die automatische Cue-Erkennung (Standard 148); "
+       "Halbzeit-Treffer (~75–85 BPM) werden automatisch auf ×2 korrigiert.", min=60, max=240),
+    _f("cues.bpm_max", "int", "Cue-BPM Maximum",
+       "Obere Grenze des Beat-/Bar-Grid-BPM-Fensters für die automatische Cue-Erkennung (Standard 170).",
+       min=60, max=240),
+    _f("cues.quantize_bars", "int", "Quantisierungs-Raster (Takte)",
+       "Quantisierung aller Cue-Zeitpunkte auf ein 4- oder 8-Bar-Raster (4 Takte = 16 Beats, 8 Takte = 32 Beats; Standard 8).",
+       min=4, max=8),
+    _f("cues.min_confidence", "float", "Mindest-Konfidenz Cues",
+       "Mindest-Konfidenz (0.0 bis 1.0, Standard 0.55) für Build-up- und Drop-Cues; bei flachen Tracks darunter greift der Fallback auf Intro/Outro.",
+       min=0.0, max=1.0),
+    _f("cues.xml_mode", "choice", "XML-Cue-Modus",
+       "Welche Cue-Typen der Rekordbox-XML-Writer erzeugt: 'memory' (Num=-1), 'hot' (Pads 0..7 mit RGB) oder 'both' (Standard).",
+       choices=("memory", "hot", "both")),
+    _f("cues.auto_prefix", "str", "Auto-Cue-Präfix",
+       "Namenspräfix automatisch erzeugter Cues in der Rekordbox-XML (Standard '[Auto]'); trennt Auto-Cues beim Merge eindeutig von manuellen Cues."),
+    _f("cues.xml_backup", "bool", "XML-Backup vor Schreiben",
+       "Legt vor dem atomaren Überschreiben einer bestehenden Rekordbox-XML eine Sicherung (<datei>.bak) an (Standard: an)."),
+    _f("cues.colors.intro", "str", "Farbe Intro (Hex-RGB)",
+       "RGB-Farbcode im Hex-Format (#RRGGBB) für Intro-Hot-Cues (Standard #00FF00 = Grün)."),
+    _f("cues.colors.buildup", "str", "Farbe Build-up (Hex-RGB)",
+       "RGB-Farbcode im Hex-Format (#RRGGBB) für Build-up-Hot-Cues (Standard #FFFF00 = Gelb)."),
+    _f("cues.colors.drop", "str", "Farbe Drop (Hex-RGB)",
+       "RGB-Farbcode im Hex-Format (#RRGGBB) für Drop-Hot-Cues (Standard #FF0000 = Rot)."),
+    _f("cues.colors.outro", "str", "Farbe Outro (Hex-RGB)",
+       "RGB-Farbcode im Hex-Format (#RRGGBB) für Outro-Hot-Cues (Standard #0080FF = Blau)."),
     _f("embeddings.auto_queue", "bool", "Embedding-Jobs automatisch einreihen",
        "Für jeden neuen Inbox-Track einen Embedding-Job (JobType.EMBEDDING) für den GPU-Worker einreihen; "
        "ohne Worker mit Embedding-Modell bleiben die Jobs offen (Standard: aus)."),
@@ -436,6 +463,7 @@ SECTION_TITLES: dict[str, str] = {
     "canary": "API-Kanarienvogel",
     "telegram": "Telegram",
     "cues": "Cues & Struktur",
+    "cues.colors": "Cues & Struktur: Farben",
     "gpu_wake": "KI-Workstation",
     "rekordbox": "Rekordbox",
     "digest": "Digest",
@@ -464,7 +492,8 @@ SECTION_DESCRIPTIONS: dict[str, str] = {
     "health": "Schwellenwerte für Telegram-Benachrichtigungen bei Ausfällen oder leerer Trefferausbeute.",
     "canary": "Täglicher Vorab-Check der inoffiziellen SoundCloud-API auf fehlende oder geänderte Antwort-Felder vor dem discover-Lauf.",
     "telegram": "Einstellungen für den täglichen Digest und interaktive Feedback-Schaltflächen.",
-    "cues": "Reiht Cue- und Strukturanalyse-Jobs für neue Inbox-Tracks in die Job-Queue ein, die ein GPU-Worker über die Job-API abarbeitet.",
+    "cues": "Steuert die GPU-Cue-Queue sowie die lokale automatische Cue-Erkennung (BPM-Fenster, Bar-Quantisierung, Confidence) und den idempotenten Rekordbox-XML-Writer.",
+    "cues.colors": "RGB-Farbcodes (#RRGGBB) für automatisch erzeugte Hot Cues pro Sektion (Intro, Build-up, Drop, Outro).",
     "gpu_wake": "Steuert den manuellen Weckruf der KI-Workstation über das Web-Dashboard.",
     "rekordbox": "Export von Wochen-, BPM-, Key- und Stil-Playlists sowie Rekordbox-Cues (Hot Cues A–H, First Kick, Drops).",
     "digest": "Konfiguration der wöchentlichen Kaufliste, Sonntags-Reports und des Wachstums-/Trend-Radars.",
@@ -501,6 +530,9 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+_HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
 def _leaf_problems(field: Field, value: Any) -> list[Problem]:
     """Typprüfung, Wertebereich, choices und Regex für ein einzelnes Blatt."""
     path, kind = field.path, field.kind
@@ -516,6 +548,10 @@ def _leaf_problems(field: Field, value: Any) -> list[Problem]:
     elif kind == "str":
         if not isinstance(value, str):
             return [Problem("error", path, f"Erwartet {_KIND_NAMES[kind]}, bekommen {type(value).__name__}.")]
+        if path.startswith("cues.colors.") and not _HEX_COLOR_RE.fullmatch(value.strip()):
+            return [Problem("error", path, f"Ungültiger RGB-Hex-Farbcode {value!r} (erwartet #RRGGBB).")]
+        if path == "cues.auto_prefix" and not value.strip():
+            return [Problem("error", path, "cues.auto_prefix darf nicht leer sein (trennt Auto-Cues von manuellen Cues).")]
     elif kind == "choice":
         if not isinstance(value, str):
             return [Problem("error", path, f"Erwartet {_KIND_NAMES[kind]}, bekommen {type(value).__name__}.")]
@@ -542,6 +578,8 @@ def _leaf_problems(field: Field, value: Any) -> list[Problem]:
             return [Problem("error", path, f"Wert {value} ist kleiner als das Minimum {field.min}.")]
         if field.max is not None and value > field.max:
             return [Problem("error", path, f"Wert {value} ist größer als das Maximum {field.max}.")]
+    if path == "cues.quantize_bars" and value not in (4, 8):
+        return [Problem("error", path, f"Wert {value} ist nicht erlaubt (erlaubt: 4 oder 8 Takte).")]
     return []
 
 
@@ -595,6 +633,12 @@ def _cross_field_problems(raw: Mapping[str, Any]) -> list[Problem]:
             if abs(total - 1.0) > 0.01:
                 problems.append(Problem("warning", "scoring.weights",
                                         f"Summe der Gewichte ist {total:.2f}, erwartet 1.0."))
+    cues_cfg = raw.get("cues")
+    if isinstance(cues_cfg, Mapping):
+        lo, hi = cues_cfg.get("bpm_min"), cues_cfg.get("bpm_max")
+        if _is_number(lo) and _is_number(hi) and lo >= hi:
+            problems.append(Problem("error", "cues.bpm_min",
+                                    "cues.bpm_min muss kleiner als cues.bpm_max sein."))
     return problems
 
 

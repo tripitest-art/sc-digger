@@ -116,6 +116,7 @@ Alle Modi verstehen `--config <datei>` (Standard `config.yaml`), `--dry-run`, `-
 | `check <url>` | Verhält sich wie der Telegram-Bot: Playlist-Links liefern alle Tracks, Track-Links die Station dazu. |
 | `audit` | Prüft die Sammlung read-only; `--report`, `--force`, `--analyze-structure`, `--export-xml`, `--check-adopted` und `--write-tags` erweitern den Lauf. |
 | `rekordbox` | Schreibt die Rekordbox-XML der Inbox neu. |
+| `auto-cues` | Automatische lokale Cue-Erkennung (148–170 BPM, Sub-Bass vs. Mid/High-Flux, 4-/8-Bar-Quantisierung) + idempotenter Rekordbox-XML-Merge (`--xml`, `--path`, `--mode`, `--quantize-bars`, `--min-confidence`, `--dry-run`, `--no-backup`). |
 | `intake` | Verarbeitet Dateien aus `download.intake_dir`. |
 | `stats` | Wochenstatistik auf der Konsole; `--days`, `--chart` und `--send`. |
 | `scout` | Fragt Bandcamp-Feeds und Beatport-Charts ab und legt Store-Tracks an. |
