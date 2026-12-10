@@ -7,6 +7,8 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
+import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -36,21 +38,74 @@ class TelegramError(RuntimeError):
     """Telegram-Fehler ohne Token in der Meldung (anders als requests.HTTPError)."""
 
 
+_TELEGRAM_RETRY_STATUSES = (429, 500, 502, 503, 504)
+_TELEGRAM_BACKOFF_S: tuple[float, ...] = (0.5, 1.5)
+_TELEGRAM_MAX_RETRY_AFTER_S = 30.0
+
+
+def _rewind_files(kwargs: dict[str, Any]) -> None:
+    """Setzt geöffnete Datei-Handles in requests-files vor einem Retry zurück auf Position 0."""
+    files = kwargs.get("files")
+    if not isinstance(files, dict):
+        return
+    for name, spec in files.items():
+        candidate = spec[1] if isinstance(spec, tuple) and len(spec) >= 2 else spec
+        seek = getattr(candidate, "seek", None)
+        if callable(seek):
+            try:
+                seek(0)
+            except Exception as e:
+                log.warning("Datei-Handle %r konnte vor Retry nicht zurückgesetzt werden: %s",
+                            name, type(e).__name__)
+
+
 def telegram_call(token: str, method: str, *, http: str = "post", timeout: int = 20, **kwargs) -> dict:
     """Ruft die Telegram-API auf. Fehler kommen als TelegramError mit Telegrams Beschreibung,
-    nie mit der URL, weil die den Bot-Token enthält."""
+    nie mit der URL, weil die den Bot-Token enthält.
+
+    Wiederholt transiente Fehler (HTTP 429 mit retry_after, HTTP 5xx, ConnectionError/Timeout)
+    mit kurzem Backoff; 4xx-Fehler (außer 429) scheitern sofort.
+    """
     url = f"https://api.telegram.org/bot{token}/{method}"
-    try:
-        r = getattr(requests, http)(url, timeout=timeout, **kwargs)
-    except requests.RequestException as e:
-        raise TelegramError(redact(f"{method}: {type(e).__name__}: {e}")) from None
-    try:
-        body = r.json()
-    except ValueError:
-        body = {}
-    if r.status_code >= 400 or not body.get("ok", False):
-        raise TelegramError(f"{method}: Telegram {r.status_code}: {body.get('description', 'unbekannter Fehler')}")
-    return body
+    max_attempts = len(_TELEGRAM_BACKOFF_S) + 1
+    for attempt in range(max_attempts):
+        if attempt > 0:
+            _rewind_files(kwargs)
+        try:
+            r = getattr(requests, http)(url, timeout=timeout, **kwargs)
+        except (requests.ConnectionError, requests.Timeout) as e:
+            if attempt < len(_TELEGRAM_BACKOFF_S):
+                wait = _TELEGRAM_BACKOFF_S[attempt]
+                log.warning("Telegram %s Netzwerkfehler (%s), neuer Versuch in %.1fs",
+                            method, type(e).__name__, wait)
+                time.sleep(wait)
+                continue
+            raise TelegramError(redact(f"{method}: {type(e).__name__}: {e}")) from None
+        except requests.RequestException as e:
+            raise TelegramError(redact(f"{method}: {type(e).__name__}: {e}")) from None
+
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+
+        if r.status_code in _TELEGRAM_RETRY_STATUSES and attempt < len(_TELEGRAM_BACKOFF_S):
+            wait = _TELEGRAM_BACKOFF_S[attempt]
+            if r.status_code == 429:
+                retry_after = (body.get("parameters") or {}).get("retry_after")
+                try:
+                    if retry_after is not None:
+                        wait = max(wait, min(float(retry_after), _TELEGRAM_MAX_RETRY_AFTER_S))
+                except (TypeError, ValueError):
+                    pass
+            log.warning("Telegram %s HTTP %d, neuer Versuch in %.1fs", method, r.status_code, wait)
+            time.sleep(wait)
+            continue
+
+        if r.status_code >= 400 or not body.get("ok", False):
+            raise TelegramError(f"{method}: Telegram {r.status_code}: {body.get('description', 'unbekannter Fehler')}")
+        return body
+    raise AssertionError("unerreichbar")
 
 
 def telegram_download(token: str, file_path: str, dest: str | Path, *, timeout: int = 60) -> Path:
@@ -83,6 +138,7 @@ class State:
         # Python-Standard (5 s, Rollback-Journal) führte zu „database is locked“ (Issue #455).
         self.db = sqlite3.connect(str(db_path), timeout=30.0)
         self.db.execute("PRAGMA journal_mode=WAL;")
+        self.db.execute("PRAGMA busy_timeout=30000;")
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS seen ("
             "id INTEGER PRIMARY KEY, url TEXT, title TEXT, "
@@ -208,6 +264,19 @@ def find_in_inbox(inbox: Path, track_id: int) -> Path | None:
         return None
 
 
+def _free_inbox_target(inbox: Path, name: str) -> Path:
+    """Freien Zielpfad in inbox finden (nie eine bestehende Datei überschreiben)."""
+    target = inbox / name
+    if not target.exists():
+        return target
+    stem, suffix = Path(name).stem, Path(name).suffix
+    n = 1
+    while target.exists():
+        target = inbox / f"{stem}_{n}{suffix}"
+        n += 1
+    return target
+
+
 def download_native(t: Track, inbox: Path, auth_token: str | None = None) -> Path | None:
     """Lädt die vom Uploader freigegebene Original-Datei über scdl.
 
@@ -216,32 +285,58 @@ def download_native(t: Track, inbox: Path, auth_token: str | None = None) -> Pat
     (OAuth-Token des eigenen Accounts, SOUNDCLOUD_AUTH_TOKEN in der .env).
     Ohne Token wird gar nicht erst versucht; der Digest verlinkt dann zum manuellen Laden.
 
+    Lädt in einen isolierten Temp-Ordner unterhalb der Inbox (``_dl_scdl_*``) und verschiebt
+    erst das fertige Original in die Inbox, damit Abbrüche keine halben Dateien hinterlassen
+    und parallele Läufe sich keine Dateien stehlen.
+
     Achtung: scdl beendet sich auch bei "format not available" mit Exit-Code 0.
     Erfolg wird deshalb daran gemessen, ob eine neue Datei entstanden ist.
     """
     if not auth_token:
         t.notes.append("Original nur mit SoundCloud-Login (SOUNDCLOUD_AUTH_TOKEN fehlt)")
         return None
+    inbox = Path(inbox)
     inbox.mkdir(parents=True, exist_ok=True)
+    temp_dir = Path(tempfile.mkdtemp(prefix="_dl_scdl_", dir=inbox))
     before = _audio_files(inbox)
     try:
-        r = subprocess.run(
-            ["scdl", "-l", t.url, "--path", str(inbox), "--only-original", "--original-art",
-             "--auth-token", auth_token],
-            capture_output=True, text=True, timeout=300,
+        try:
+            r = subprocess.run(
+                ["scdl", "-l", t.url, "--path", str(temp_dir), "--only-original", "--original-art",
+                 "--auth-token", auth_token],
+                capture_output=True, text=True, timeout=300,
+            )
+        except subprocess.TimeoutExpired:
+            # Die Exception-Meldung enthält die Kommandozeile samt Token -> nicht weiterreichen
+            log.warning("scdl-Timeout für %s", t.url)
+            t.notes.append("Original-Download fehlgeschlagen (Timeout)")
+            return None
+        except OSError as e:
+            log.warning("scdl konnte nicht gestartet werden für %s: %s", t.url, redact(e))
+            t.notes.append(f"Original-Download fehlgeschlagen ({type(e).__name__})")
+            return None
+
+        in_tmp = sorted(_audio_files(temp_dir), key=lambda p: p.stat().st_mtime, reverse=True)
+        if in_tmp:
+            dest = _free_inbox_target(inbox, in_tmp[0].name)
+            shutil.move(str(in_tmp[0]), str(dest))
+            return dest
+
+        # Rückfall für Tests/Wrapper, die --path ignorieren und direkt in inbox schreiben.
+        new = sorted(
+            (p for p in (_audio_files(inbox) - before) if not p.is_relative_to(temp_dir)),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
         )
-    except subprocess.TimeoutExpired:
-        # Die Exception-Meldung enthält die Kommandozeile samt Token -> nicht weiterreichen
-        log.warning("scdl-Timeout für %s", t.url)
-        t.notes.append("Original-Download fehlgeschlagen (Timeout)")
-        return None
-    new = sorted(_audio_files(inbox) - before, key=lambda p: p.stat().st_mtime, reverse=True)
-    if not new:
-        tail = (r.stderr or r.stdout or "")[-300:].replace(auth_token, "***")
+        if new:
+            return new[0]
+
+        tail = redact((r.stderr or r.stdout or "")[-300:].replace(auth_token, "***"))
         log.warning("Kein Original geladen für %s: %s", t.url, tail)
         t.notes.append("Original-Download fehlgeschlagen")
         return None
-    return new[0]
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def reject_if_duplicate(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
@@ -288,7 +383,10 @@ def finalize_quality(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | N
     try:
         t.quality_report = check_file(path, cfg)
     except Exception as e:
+        log.warning("Qualitätsprüfung fehlgeschlagen für %s: %s", path.name, e, exc_info=True)
         t.notes.append(f"Qualitätsprüfung fehlgeschlagen: {e}")
+        if "Qualitätsprüfung" not in t.problems:
+            t.problems.append("Qualitätsprüfung")
         return None
     if not t.quality_report["ok"]:
         target = inbox / "_rejected"
@@ -301,13 +399,24 @@ def finalize_quality(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | N
         if res is not None:
             # Rekordbox/CDJs weisen 32-Bit-Float-WAVs als "ungültiges Dateiformat" ab.
             # Vor der Normalisierung, weil apply_gain Float-WAVs nicht schreiben kann.
-            if res.suffix.lower() in (".wav", ".aif", ".aiff") and is_32bit_or_float(res):
-                if convert_to_pcm24(res):
-                    t.quality_report["codec"] = (
-                        "pcm_s24be" if res.suffix.lower() in (".aif", ".aiff") else "pcm_s24le"
-                    )
-                    t.notes.append("32-Bit-Audio für Rekordbox nach 24-Bit PCM konvertiert")
-            normalize_inbox_file(res, t.quality_report, cfg)
+            can_normalize = True
+            if res.suffix.lower() in (".wav", ".aif", ".aiff"):
+                flag_32 = t.quality_report.get("is_32bit_or_float")
+                needs_pcm24 = bool(flag_32) if flag_32 is not None else is_32bit_or_float(res)
+                if needs_pcm24:
+                    if convert_to_pcm24(res):
+                        t.quality_report["codec"] = (
+                            "pcm_s24be" if res.suffix.lower() in (".aif", ".aiff") else "pcm_s24le"
+                        )
+                        t.quality_report["is_32bit_or_float"] = False
+                        t.notes.append("32-Bit-Audio für Rekordbox nach 24-Bit PCM konvertiert")
+                    else:
+                        can_normalize = False
+                        t.notes.append("32-Bit→24-Bit Konvertierung fehlgeschlagen")
+                        if "24-Bit-Konvertierung" not in t.problems:
+                            t.problems.append("24-Bit-Konvertierung")
+            if can_normalize:
+                normalize_inbox_file(res, t.quality_report, cfg)
         return res
     target.mkdir(parents=True, exist_ok=True)
     shutil.move(str(path), str(target / path.name))

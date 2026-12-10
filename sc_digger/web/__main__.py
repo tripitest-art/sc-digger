@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 from pathlib import Path
@@ -10,10 +11,12 @@ import uvicorn
 
 from ..heartbeat import HeartbeatThread
 from ..models import Config
+from ..redact import install_redacting_logging
 from .app import FailureTracker, create_app
 
 
 def main(argv: list[str] | None = None) -> int:
+    install_redacting_logging(logging.INFO)
     parser = argparse.ArgumentParser(prog="python -m sc_digger.web")
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--host", default="127.0.0.1")

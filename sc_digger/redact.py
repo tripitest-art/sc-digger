@@ -12,7 +12,12 @@ import os
 import re
 
 _TG_TOKEN_RE = re.compile(r"bot\d{5,}:[A-Za-z0-9_-]{20,}")
-_SECRET_ENV = ("TELEGRAM_BOT_TOKEN", "SOUNDCLOUD_AUTH_TOKEN")
+_SECRET_ENV = (
+    "TELEGRAM_BOT_TOKEN",
+    "SOUNDCLOUD_AUTH_TOKEN",
+    "SC_DIGGER_WEB_PASSWORD",
+    "SC_DIGGER_WAKE_URL",
+)
 # Token: mindestens 8 Zeichen aus [A-Za-z0-9._-] UND mindestens eine Ziffer.
 # Die Ziffer verhindert Fehltreffer bei normalen Wörtern ("OAuth required").
 _TOKEN_BODY = r"(?=[A-Za-z0-9._-]*\d)[A-Za-z0-9._-]{8,}"
@@ -45,9 +50,33 @@ class RedactingFormatter(logging.Formatter):
         return redact(super().format(record))
 
 
+class RedactingFilter(logging.Filter):
+    """Filter, der auch bei fremden Handlern (z. B. Uvicorn) Nachricht und Argumente bereinigt."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            rendered = record.getMessage()
+            cleaned = redact(rendered)
+            if cleaned != rendered:
+                record.msg = cleaned
+                record.args = None
+        except Exception:
+            # Fail-closed: im Fehlerfall lieber komplett maskieren als unmaskierte Daten loggen.
+            record.msg = "***"
+            record.args = None
+        return True
+
+
 def install_redacting_logging(level: int) -> None:
     """logging.basicConfig-Ersatz: jede Log-Zeile läuft durch redact()."""
     logging.basicConfig(level=level)
+    root = logging.getLogger()
+    root.setLevel(level)
     fmt = RedactingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
-    for handler in logging.getLogger().handlers:
+    redacting_filter = RedactingFilter()
+    for handler in root.handlers:
         handler.setFormatter(fmt)
+        if not any(isinstance(f, RedactingFilter) for f in handler.filters):
+            handler.addFilter(redacting_filter)
+    if not any(isinstance(f, RedactingFilter) for f in root.filters):
+        root.addFilter(redacting_filter)
