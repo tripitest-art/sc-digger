@@ -40,6 +40,7 @@ from .cleanup import audit_inbox_duplicates, format_duplicate_report
 from .fingerprint import compute_fingerprint, decode_fingerprint, encode_fingerprint
 from .preview import extract_preview_from_url
 from .redact import install_redacting_logging
+from .runlock import RunLockBusy, run_lock
 from .similarity import SIMILAR_FAILED, build_similar_by_track, build_similar_reply
 from .soundcloud import SoundCloudClient, SoundCloudError
 from .stats import calculate_stats, format_stats
@@ -1099,7 +1100,24 @@ def handle_message(cfg: Config, sc: SoundCloudClient, chat_id: str, text: str) -
     url = m.group(0)
     _send_text(cfg, chat_id, f"Prüfe {url} ...")
     try:
-        run_link(cfg, url, chat_id=chat_id, sc=sc)  # schickt Digest + Export selbst
+        from contextlib import ExitStack
+
+        state_cfg = cfg.raw.get("state") if isinstance(cfg.raw, dict) else None
+        db_path = state_cfg.get("db_path") if isinstance(state_cfg, dict) else None
+        with ExitStack() as stack:
+            if isinstance(db_path, (str, os.PathLike)) and str(db_path):
+                try:
+                    stack.enter_context(
+                        run_lock(Path(db_path).parent, "bot-check", wait_s=30.0, poll_s=1.0)
+                    )
+                except OSError as e:
+                    log.warning("Lauf-Sperre im Bot nicht verfügbar (%s), fahre ohne Sperre fort",
+                                type(e).__name__)
+            run_link(cfg, url, chat_id=chat_id, sc=sc)  # schickt Digest + Export selbst
+    except RunLockBusy as e:
+        log.warning("On-Demand-Check im Bot abgebrochen (Sperre belegt): %s", e)
+        _send_text(cfg, chat_id, "Ein anderer Lauf ist gerade aktiv – bitte gleich nochmal probieren.")
+        return
     except SoundCloudError as e:
         log.warning("SoundCloudError bei On-Demand-Check für %s: %s", url, e)
         _send_text(cfg, chat_id, f"Fehler: {e}")
