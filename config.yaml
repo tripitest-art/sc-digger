@@ -161,6 +161,19 @@ organize:
   # WAV-Downloads verlustfrei nach FLAC umwandeln, bevor getaggt wird (WAV trägt keine
   # brauchbaren Tags; FLAC ist rund halb so groß). Nur in der Inbox, die Sammlung bleibt unberührt.
   wav_to_flac: false
+  # Metadaten vor dem Taggen normalisieren (Promo-Rauschen, doppelter Artist, Mix-Klammern, NFC)
+  normalize_metadata: true
+  # Einheitliche Dateinamen ohne [<sc_id>]-Präfix (Artist - Title (Mix).ext); Opt-in
+  standardize_filename: false
+  # Maximale UTF-8-Byte-Länge für normalisierte Dateinamen-Stämme (FAT32/CDJ-sicher)
+  filename_max_bytes: 180
+  # Cover-Art herunterladen und als Baseline-JPEG einbetten (Opt-in)
+  embed_artwork: false
+  # Maximale Kantenlänge (px) und Dateigröße (kB) für eingebettete Cover-Art
+  artwork_max_px: 800
+  artwork_max_kb: 500
+  # ID3-COMM-Description (leer "" für Rekordbox-Kompatibilität)
+  id3_comment_desc: ""
 
 quality:
   # m4a nur für ALAC; AAC in .m4a fällt am Codec durch.

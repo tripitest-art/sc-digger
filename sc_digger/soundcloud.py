@@ -271,6 +271,7 @@ class SoundCloudClient:
             has_downloads_left=bool(d.get("has_downloads_left", True)),
             purchase_url=d.get("purchase_url"),
             purchase_title=d.get("purchase_title"),
+            artwork_url=d.get("artwork_url") or None,
         )
 
     # ---------- Stream-Preview ----------

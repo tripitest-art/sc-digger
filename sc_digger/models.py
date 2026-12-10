@@ -69,6 +69,7 @@ class Track:
     text_bpm: float | None = None  # Uploader-BPM aus dem Text, nur gesetzt, wenn die Audio-BPM sie um > 2 BPM überstimmt
     fingerprint: str | None = None  # Base64-kodierter Chromaprint-Fingerprint (aus reject_if_duplicate)
     fingerprint_duration: float | None = None  # Dauer laut fpcalc in Sekunden
+    artwork_url: str | None = None  # Cover-Art-URL (optional, z. B. SoundCloud artwork_url)
 
     @property
     def like_ratio(self) -> float:

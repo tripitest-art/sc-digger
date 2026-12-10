@@ -33,7 +33,7 @@ def find_inbox_duplicates(tracks: list[InboxTrack]) -> list[DuplicateGroup]:
     Tracks ohne ID oder ohne Dubletten werden ignoriert. Keine Datei-I/O."""
     buckets: dict[str, list[InboxTrack]] = {}
     for t in tracks:
-        sc_id = soundcloud_id_from_name(t.path.name)
+        sc_id = t.sc_id or soundcloud_id_from_name(t.path.name)
         if sc_id is None:
             continue
         buckets.setdefault(sc_id, []).append(t)

@@ -1,0 +1,128 @@
+cases:
+  - name: duplicate_artist_with_edit
+    artist: "Kobosil"
+    title: "Kobosil - 44 (VRTGØ Edit)"
+    expected_artist: "Kobosil"
+    expected_title: "44 (VRTGØ Edit)"
+    expected_mix_version: "VRTGØ Edit"
+    expected_stem: "Kobosil - 44 (VRTGØ Edit)"
+
+  - name: label_uploader_with_original_mix
+    artist: "HATE"
+    title: "Svetec - Hard Floor (Original Mix)"
+    expected_artist: "Svetec"
+    expected_title: "Hard Floor (Original Mix)"
+    expected_mix_version: "Original Mix"
+    expected_stem: "Svetec - Hard Floor (Original Mix)"
+
+  - name: free_dl_and_premiere_brackets
+    artist: "O.B.I."
+    title: "[PREMIERE] Brutalismus (XY Remix) [FREE DL]"
+    expected_artist: "O.B.I."
+    expected_title: "Brutalismus (XY Remix)"
+    expected_mix_version: "XY Remix"
+    expected_stem: "O.B.I. - Brutalismus (XY Remix)"
+
+  - name: emojis_and_out_now
+    artist: "🔥 DJ Rush ⚡"
+    title: "🔊 Jack Your Body (Extended Mix) *FREE DL* (OUT NOW)"
+    expected_artist: "DJ Rush"
+    expected_title: "Jack Your Body (Extended Mix)"
+    expected_mix_version: "Extended Mix"
+    expected_stem: "DJ Rush - Jack Your Body (Extended Mix)"
+
+  - name: typographic_en_dash_split
+    artist: "I Hate Models"
+    title: "Klangkuenstler – Weltschmerz [SC PREMIERE]"
+    expected_artist: "Klangkuenstler"
+    expected_title: "Weltschmerz"
+    expected_mix_version: null
+    expected_stem: "Klangkuenstler - Weltschmerz"
+
+  - name: typographic_em_dash_split
+    artist: "Techno Channel"
+    title: "DYEN — Rave Machine (EXCLU)"
+    expected_artist: "DYEN"
+    expected_title: "Rave Machine"
+    expected_mix_version: null
+    expected_stem: "DYEN - Rave Machine"
+
+  - name: hyphen_without_spaces_preserved
+    artist: "Basswell"
+    title: "Hard-Techno Anthem"
+    expected_artist: "Basswell"
+    expected_title: "Hard-Techno Anthem"
+    expected_mix_version: null
+    expected_stem: "Basswell - Hard-Techno Anthem"
+
+  - name: square_brackets_remix_and_lowercase_original
+    artist: "Shlømo"
+    title: "Viper [schranz remix] (Free Download)"
+    expected_artist: "Shlømo"
+    expected_title: "Viper (schranz Remix)"
+    expected_mix_version: "schranz Remix"
+    expected_stem: "Shlømo - Viper (schranz Remix)"
+
+  - name: lowercase_original_mix_normalized
+    artist: "Viper Diva"
+    title: "Born To Be Slytherin (original mix)"
+    expected_artist: "Viper Diva"
+    expected_title: "Born To Be Slytherin (Original Mix)"
+    expected_mix_version: "Original Mix"
+    expected_stem: "Viper Diva - Born To Be Slytherin (Original Mix)"
+
+  - name: nfd_umlauts_to_nfc
+    artist: "U\u0308berrest"
+    title: "Gefa\u0308hrlich (VIP)"
+    expected_artist: "Überrest"
+    expected_title: "Gefährlich (VIP)"
+    expected_mix_version: "VIP"
+    expected_stem: "Überrest - Gefährlich (VIP)"
+
+  - name: fat32_illegal_chars_sanitized
+    artist: 'A*B?C'
+    title: 'Track: "Vol. 1" <Test> | Hard/Fast?'
+    expected_artist: "A*B?C"
+    expected_title: 'Track: "Vol. 1" <Test> | Hard/Fast?'
+    expected_mix_version: null
+    expected_stem: "A B C - Track Vol. 1 Test Hard Fast"
+
+  - name: mix_after_dash_without_parens
+    artist: "Alignment"
+    title: "Power - XY Remix"
+    expected_artist: "Alignment"
+    expected_title: "Power (XY Remix)"
+    expected_mix_version: "XY Remix"
+    expected_stem: "Alignment - Power (XY Remix)"
+
+  - name: multi_whitespace_collapsed
+    artist: "  Nico   Moreno  "
+    title: "  Purple   Widow   (  Club   Mix  )  "
+    expected_artist: "Nico Moreno"
+    expected_title: "Purple Widow (Club Mix)"
+    expected_mix_version: "Club Mix"
+    expected_stem: "Nico Moreno - Purple Widow (Club Mix)"
+
+  - name: overlength_utf8_truncated_safely
+    artist: "Überlanger Künstlername"
+    title: "Sehr langer Schranz-Track-Titel mit vielen Wörtern und Umlauten äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß"
+    expected_artist: "Überlanger Künstlername"
+    expected_title: "Sehr langer Schranz-Track-Titel mit vielen Wörtern und Umlauten äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß äöüß"
+    expected_mix_version: null
+    max_stem_bytes: 180
+
+  - name: bootleg_preserved_with_free_dl
+    artist: "TRYM"
+    title: "Acid Rain (Schranz Bootleg) [FREE DL]"
+    expected_artist: "TRYM"
+    expected_title: "Acid Rain (Schranz Bootleg)"
+    expected_mix_version: "Schranz Bootleg"
+    expected_stem: "TRYM - Acid Rain (Schranz Bootleg)"
+
+  - name: trailing_dots_and_spaces_stripped
+    artist: "Rikhter"
+    title: "Phiom Enhah..."
+    expected_artist: "Rikhter"
+    expected_title: "Phiom Enhah..."
+    expected_mix_version: null
+    expected_stem: "Rikhter - Phiom Enhah"

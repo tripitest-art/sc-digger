@@ -32,13 +32,15 @@ def _bpm_bucket(bpm: float | None, bucket_size: int = _BPM_BUCKET_SIZE) -> str:
 
 
 def organize(path: Path, inbox: Path, *, bpm: float | None = None,
-             key_camelot: str | None = None, bucket_size: int = _BPM_BUCKET_SIZE) -> Path:
+             key_camelot: str | None = None, bucket_size: int = _BPM_BUCKET_SIZE,
+             filename_stem: str | None = None) -> Path:
     """Verschiebt einen Track in die passende BPM/Key-Unterordner-Struktur.
 
     Schema: inbox/<bpm_bucket>/<camelot_key>/<filename>
     z.B.:   inbox/155-160/5A/Artist - Track.wav
 
     bucket_size kommt aus config.yaml (organize.bpm_bucket_size), Default 5.
+    Ist filename_stem gesetzt, wird die Datei als <filename_stem><suffix> abgelegt.
 
     Returns:
         Der neue Dateipfad.
@@ -50,12 +52,17 @@ def organize(path: Path, inbox: Path, *, bpm: float | None = None,
 
     # Zielname in NFC (zusammengesetzte Umlaute): Rekordbox findet NFD-Namen
     # (SoundCloud liefert "u" + separates Trema) sonst nicht wieder.
-    name = unicodedata.normalize("NFC", path.name)
+    suffix = path.suffix
+    clean_stem = filename_stem.strip() if isinstance(filename_stem, str) else ""
+    if clean_stem:
+        stem = unicodedata.normalize("NFC", clean_stem)
+        name = f"{stem}{suffix}"
+    else:
+        name = unicodedata.normalize("NFC", path.name)
+        stem = unicodedata.normalize("NFC", path.stem)
     target = target_dir / name
     # Namenskollision vermeiden; Kollisionsendung auf dem NFC-Stem
     if target.exists() and target != path:
-        stem = unicodedata.normalize("NFC", path.stem)
-        suffix = path.suffix
         n = 1
         while target.exists():
             target = target_dir / f"{stem}_{n}{suffix}"
@@ -79,6 +86,8 @@ _LOUDNESS_TAG_KEYS = (
 # MP3 als TXXX-Frame, FLAC als Vorbis-Kommentar (mutagen normalisiert auf Kleinschreibung).
 _ENERGY_TAG_KEY = "SCDIGGER_ENERGY"
 _ENERGY_FLAC_KEY = "scdigger_energy"
+SC_ID_TAG = "SCDIGGER_SC_ID"
+_SC_ID_FLAC_KEY = "scdigger_sc_id"
 
 
 def loudness_tag_values(report: dict | None) -> dict[str, str]:
@@ -132,26 +141,29 @@ def write_tags(path: Path, *, artist: str, title: str, bpm: float | None = None,
                comment: str | None = None, url: str | None = None,
                loudness: dict | None = None, energy: int | None = None,
                key_camelot: str | None = None, text_bpm: float | None = None,
-               padding_kb: float = 0) -> bool:
-    """Schreibt Metadaten- und Lautheits-Tags in die Audio-Datei.
+               padding_kb: float = 0, sc_id: int | None = None,
+               artwork: tuple[bytes, str] | None = None,
+               comment_desc: str = "") -> bool:
+    """Schreibt Metadaten- und Lautheits-Tags atomar in die Audio-Datei.
 
     Unterstützt: MP3, FLAC, AIFF, M4A, WAV.
     - key_camelot: ID3 TKEY und FLAC `initialkey` tragen den Camelot-Key ("5A"), den DJ-Software
       (Serato, Traktor, Rekordbox-Import) direkt anzeigt; der Klarname (key_name, "Cm") steht
-      dann zusätzlich in TXXX:INITIALKEY. Ohne key_camelot bleibt es beim Klarnamen in TKEY.
+      dann zusätzlich in TXXX:INITIALKEY (FLAC: `initialkey_name`). Ohne key_camelot bleibt es beim Klarnamen in TKEY.
     - text_bpm: Uploader-BPM aus dem Text, die die Audio-BPM überstimmt hat; MP3/AIFF/WAV als
       TXXX:TEXTBPM, FLAC als `textbpm`, M4A als Freeform-Feld. Bei None unberührt.
     - padding_kb: Reserve in kB hinter den ID3-Tags (MP3, AIFF, WAV). mutagen schreibt ID3 sonst
       ohne Reserve; trägt Rekordbox später Cues in dieselbe Datei, müsste es sie komplett
       umkopieren. 0 = mutagen-Standard.
+    - sc_id: SoundCloud-Track-ID als SCDIGGER_SC_ID (ID3 TXXX, FLAC Vorbis, M4A Freeform).
+    - artwork: (bytes, mime) für Front-Cover (APIC / FLAC Picture / MP4 covr); ersetzt vorherige
+      Front-Cover ohne Duplikate. Bei None bleibt ein vorhandenes Cover erhalten.
+    - comment_desc: ID3-COMM-Description (Default "" für Rekordbox-Kompatibilität).
     - loudness: quality_report; die Werte aus loudness_tag_values werden geschrieben.
       Vorhandene Felder mit diesen vier Namen werden vorher entfernt (kein Doppel).
-    - energy: Energie-Stufe (1..5); MP3 als TXXX-Frame SCDIGGER_ENERGY,
-      FLAC als Vorbis-Kommentar scdigger_energy. Bei None bleibt das Tag unberührt.
-    - Ablage: ID3 (MP3, AIFF, WAV) als TXXX-Frames mit desc = Schlüsselname;
-      FLAC als Vorbis-Kommentar; M4A als Freeform "----:com.apple.iTunes:<Schlüssel>" (UTF-8).
-    - WAV: bekommt jetzt dieselben ID3-Tags wie AIFF (mutagen.wave.WAVE, add_tags bei Bedarf)
-      und gibt bei Erfolg True zurück. Kaputte Dateien weiterhin False, keine Exception.
+    - energy: Energie-Stufe (1..5); MP3/AIFF/WAV als TXXX-Frame SCDIGGER_ENERGY,
+      FLAC als Vorbis-Kommentar scdigger_energy, M4A als Freeform. Bei None bleibt das Tag unberührt.
+    - Atomar: schreibt auf eine Temp-Kopie im selben Ordner, fsync und os.replace.
     Gibt True zurück wenn Tags geschrieben wurden.
     """
     try:
@@ -166,52 +178,68 @@ def write_tags(path: Path, *, artist: str, title: str, bpm: float | None = None,
         log.warning("mutagen nicht installiert – Tagging übersprungen")
         return False
 
+    path = Path(path)
     ext = path.suffix.lower()
+    handlers = {
+        ".mp3": _tag_mp3,
+        ".flac": _tag_flac,
+        ".aif": _tag_aiff,
+        ".aiff": _tag_aiff,
+        ".m4a": _tag_m4a,
+        ".wav": _tag_wav,
+    }
+    handler = handlers.get(ext)
+    if handler is None:
+        log.debug("Unbekanntes Format für Tagging: %s", ext)
+        return False
+
+    tmp_path: Path | None = None
     try:
-        if ext == ".mp3":
-            _tag_mp3(path, artist=artist, title=title, bpm=bpm,
-                     key_name=key_name, genre=genre, comment=comment, url=url,
-                     loudness=loudness, energy=energy, key_camelot=key_camelot,
-                     text_bpm=text_bpm, padding_kb=padding_kb)
-        elif ext == ".flac":
-            _tag_flac(path, artist=artist, title=title, bpm=bpm,
-                      key_name=key_name, genre=genre, comment=comment, url=url,
-                      loudness=loudness, energy=energy, key_camelot=key_camelot,
-                      text_bpm=text_bpm, padding_kb=padding_kb)
-        elif ext in (".aif", ".aiff"):
-            _tag_aiff(path, artist=artist, title=title, bpm=bpm,
-                      key_name=key_name, genre=genre, comment=comment, url=url,
-                      loudness=loudness, energy=energy, key_camelot=key_camelot,
-                      text_bpm=text_bpm, padding_kb=padding_kb)
-        elif ext == ".m4a":
-            _tag_m4a(path, artist=artist, title=title, bpm=bpm,
-                     key_name=key_name, genre=genre, comment=comment, url=url,
-                     loudness=loudness, energy=energy, key_camelot=key_camelot,
-                     text_bpm=text_bpm, padding_kb=padding_kb)
-        elif ext == ".wav":
-            _tag_wav(path, artist=artist, title=title, bpm=bpm,
-                     key_name=key_name, genre=genre, comment=comment, url=url,
-                     loudness=loudness, energy=energy, key_camelot=key_camelot,
-                     text_bpm=text_bpm, padding_kb=padding_kb)
-        else:
-            log.debug("Unbekanntes Format für Tagging: %s", ext)
+        if not path.is_file():
+            log.warning("Datei existiert nicht für Tagging: %s", path)
             return False
+
+        fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".sc_digger_tag_", suffix=path.suffix)
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        shutil.copy2(path, tmp_path)
+
+        handler(
+            tmp_path,
+            artist=artist, title=title, bpm=bpm, key_name=key_name,
+            genre=genre, comment=comment, url=url, loudness=loudness,
+            energy=energy, key_camelot=key_camelot, text_bpm=text_bpm,
+            padding_kb=padding_kb, sc_id=sc_id, artwork=artwork,
+            comment_desc=comment_desc,
+        )
+
+        with open(tmp_path, "r+b") as f:
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
         log.info("Tags geschrieben: %s", path.name)
         return True
     except Exception as e:
         log.warning("Tagging fehlgeschlagen für %s: %s", path.name, e)
         return False
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def read_energy_tag(path: Path) -> int | None:
-    """Liest das Tag SCDIGGER_ENERGY (als 1..5 int) aus MP3 und FLAC aus.
+    """Liest das Tag SCDIGGER_ENERGY (als 1..5 int) aus MP3, FLAC, AIFF, WAV und M4A aus.
 
     Gibt None zurück, wenn das Tag fehlt oder ungültig ist (kein Tag, kein int,
     außerhalb 1..5, unbekanntes Format oder defekte Datei). Wirft nie.
     """
     try:
+        import mutagen
         from mutagen.id3 import ID3, ID3NoHeaderError
         from mutagen.flac import FLAC
+        from mutagen.mp4 import MP4
     except ImportError:
         log.warning("mutagen nicht installiert – Energie-Tag nicht lesbar")
         return None
@@ -228,11 +256,24 @@ def read_energy_tag(path: Path) -> int | None:
             frame = tags.get(f"TXXX:{_ENERGY_TAG_KEY}")
             if frame is not None and frame.text:
                 raw = str(frame.text[0])
+        elif ext in (".aif", ".aiff", ".wav"):
+            audio = mutagen.File(str(path))
+            tags = getattr(audio, "tags", None)
+            if tags is not None:
+                frame = tags.get(f"TXXX:{_ENERGY_TAG_KEY}")
+                if frame is not None and getattr(frame, "text", None):
+                    raw = str(frame.text[0])
         elif ext == ".flac":
             audio = FLAC(str(path))
             vals = audio.get(_ENERGY_FLAC_KEY) or audio.get(_ENERGY_TAG_KEY)
             if vals:
                 raw = str(vals[0])
+        elif ext == ".m4a":
+            audio = MP4(str(path))
+            vals = audio.get(f"----:com.apple.iTunes:{_ENERGY_TAG_KEY}")
+            if vals:
+                first = vals[0]
+                raw = first.decode("utf-8") if isinstance(first, bytes) else str(first)
         else:
             return None
     except Exception as e:
@@ -246,6 +287,19 @@ def read_energy_tag(path: Path) -> int | None:
     except (TypeError, ValueError):
         return None
     return value if 1 <= value <= 5 else None
+
+
+def read_sc_id_tag(path: Path) -> int | None:
+    """Liest das Tag SCDIGGER_SC_ID über cues.read_string_tags. Wirft nie."""
+    try:
+        from sc_digger.cues import read_string_tags
+        raw = read_string_tags(Path(path), (SC_ID_TAG,)).get(SC_ID_TAG)
+        if raw is None:
+            return None
+        val = int(str(raw).strip())
+        return val if val > 0 else None
+    except Exception:
+        return None
 
 
 _INITIALKEY_TAG_KEY = "INITIALKEY"
@@ -296,6 +350,15 @@ def _replace_id3_loudness(tags: Any, loudness: object) -> None:
         tags.add(TXXX(encoding=3, desc=name, text=[val]))
 
 
+def _replace_id3_apic(tags: Any, data: bytes, mime: str) -> None:
+    """Ersetzt vorhandene Front-Cover-Frames (APIC type=3) ohne Duplikate."""
+    from mutagen.id3 import APIC
+    for k in list(tags.keys()):
+        if k.startswith("APIC") and (getattr(tags[k], "type", None) == 3 or k == "APIC:Cover"):
+            del tags[k]
+    tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=data))
+
+
 def _fill_id3(tags: Any, kw: dict[str, object]) -> None:
     """Schreibt alle Standard-ID3-Frames und Lautheits-Tags in ein ID3-kompatibles Objekt."""
     from mutagen.id3 import TIT2, TPE1, TBPM, TKEY, TCON, COMM, WXXX
@@ -317,10 +380,18 @@ def _fill_id3(tags: Any, kw: dict[str, object]) -> None:
         _replace_id3_txxx(tags, _TEXTBPM_TAG_KEY, f"{float(kw['text_bpm']):g}")
     if kw.get("comment"):
         tags.delall("COMM")
-        tags.add(COMM(encoding=3, lang="deu", desc="sc-digger", text=[str(kw["comment"])]))
+        desc = str(kw.get("comment_desc", ""))
+        tags.add(COMM(encoding=3, lang="eng", desc=desc, text=[str(kw["comment"])]))
     if kw.get("url"):
         tags.delall("WXXX")
         tags.add(WXXX(encoding=3, desc="SoundCloud", url=str(kw["url"])))
+    if kw.get("sc_id") is not None:
+        _replace_id3_txxx(tags, SC_ID_TAG, str(int(kw["sc_id"])))
+
+    artwork = kw.get("artwork")
+    if artwork is not None:
+        data, mime = artwork  # type: ignore[misc]
+        _replace_id3_apic(tags, data, mime)
 
     _replace_id3_energy(tags, kw.get("energy"))
 
@@ -347,12 +418,16 @@ def _tag_flac(path: Path, **kw: object) -> None:
         audio["bpm"] = str(int(round(kw["bpm"])))
     if kw.get("key_camelot") or kw.get("key_name"):
         audio["initialkey"] = str(kw.get("key_camelot") or kw["key_name"])
+    if kw.get("key_camelot") and kw.get("key_name"):
+        audio["initialkey_name"] = str(kw["key_name"])
     if kw.get("text_bpm") is not None:
         audio["textbpm"] = f"{float(kw['text_bpm']):g}"
     if kw.get("comment"):
         audio["comment"] = str(kw["comment"])
     if kw.get("url"):
         audio["url"] = str(kw["url"])
+    if kw.get("sc_id") is not None:
+        audio[_SC_ID_FLAC_KEY] = str(int(kw["sc_id"]))
 
     for name in _LOUDNESS_TAG_KEYS:
         if name in audio:
@@ -366,6 +441,20 @@ def _tag_flac(path: Path, **kw: object) -> None:
         if _ENERGY_FLAC_KEY in audio:
             del audio[_ENERGY_FLAC_KEY]
         audio[_ENERGY_FLAC_KEY] = str(int(kw["energy"]))
+
+    if kw.get("artwork") is not None:
+        from mutagen.flac import Picture
+        data, mime = kw["artwork"]  # type: ignore[misc]
+        pic = Picture()
+        pic.type = 3
+        pic.mime = mime
+        pic.desc = "Cover"
+        pic.data = data
+        kept = [p for p in audio.pictures if p.type != 3]
+        audio.clear_pictures()
+        audio.add_picture(pic)
+        for p in kept:
+            audio.add_picture(p)
 
     audio.save()
 
@@ -557,7 +646,7 @@ def _tag_wav(path: Path, **kw: object) -> None:
 
 
 def _tag_m4a(path: Path, **kw: object) -> None:
-    from mutagen.mp4 import MP4
+    from mutagen.mp4 import MP4, MP4Cover
     audio = MP4(str(path))
     if audio.tags is None:
         audio.add_tags()
@@ -566,15 +655,37 @@ def _tag_m4a(path: Path, **kw: object) -> None:
     audio["\xa9gen"] = [str(kw["genre"])]
     if kw.get("bpm") is not None:
         audio["tmpo"] = [int(round(kw["bpm"]))]
-    if kw.get("comment"):
-        audio["\xa9cmt"] = [str(kw["comment"])]
-    # M4A hat kein Standard-Key-Feld, nutzen wir ein Freitext-Feld
-    if kw.get("key_name"):
-        comment_val = kw.get("comment") or ""
-        audio["\xa9cmt"] = [f"Key: {kw['key_name']} | {comment_val}".strip(" |")]
+
+    key_cam = kw.get("key_camelot")
+    key_nm = kw.get("key_name")
+    primary_key = key_cam or key_nm
+    if primary_key:
+        audio[f"----:com.apple.iTunes:{_INITIALKEY_TAG_KEY}"] = [str(primary_key).encode("utf-8")]
+    if key_cam and key_nm:
+        audio["----:com.apple.iTunes:INITIALKEY_NAME"] = [str(key_nm).encode("utf-8")]
+
+    comment_val = str(kw.get("comment") or "")
+    if primary_key and f"Key: {primary_key}" not in comment_val:
+        audio["\xa9cmt"] = [f"Key: {primary_key} | {comment_val}".strip(" |")]
+    elif comment_val:
+        audio["\xa9cmt"] = [comment_val]
+
+    if kw.get("url"):
+        audio["----:com.apple.iTunes:URL"] = [str(kw["url"]).encode("utf-8")]
 
     if kw.get("text_bpm") is not None:
         audio[f"----:com.apple.iTunes:{_TEXTBPM_TAG_KEY}"] = [f"{float(kw['text_bpm']):g}".encode("utf-8")]
+
+    if kw.get("energy") is not None:
+        audio[f"----:com.apple.iTunes:{_ENERGY_TAG_KEY}"] = [str(int(kw["energy"])).encode("utf-8")]
+
+    if kw.get("sc_id") is not None:
+        audio[f"----:com.apple.iTunes:{SC_ID_TAG}"] = [str(int(kw["sc_id"])).encode("utf-8")]
+
+    if kw.get("artwork") is not None:
+        data, mime = kw["artwork"]  # type: ignore[misc]
+        fmt = MP4Cover.FORMAT_PNG if mime == "image/png" else MP4Cover.FORMAT_JPEG
+        audio["covr"] = [MP4Cover(data, imageformat=fmt)]
 
     if audio.tags:
         for k in list(audio.tags.keys()):
