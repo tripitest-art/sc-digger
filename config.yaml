@@ -166,9 +166,13 @@ quality:
   # m4a nur für ALAC; AAC in .m4a fällt am Codec durch.
   accepted_lossless: [wav, aiff, aif, flac, m4a]
   min_mp3_bitrate_kbps: 320
+  min_vbr_avg_bitrate_kbps: 140
+  min_sample_rate_hz: 44100
   # Fake-Check: Spektrum-Cutoff. Echte 320er reichen bis ~20 kHz.
   min_cutoff_hz_for_320: 19000
   min_cutoff_hz_for_lossless: 19500
+  cutoff_consecutive_bins: 4
+  verify_stream_integrity: true
   # Lautheits-/Clipping-Check (EBU R128): sehr viele Hard-Techno-Free-DLs sind
   # brickwall-gemastert. Landet bei Überschreitung in _rejected/clipped/, nicht
   # im normalen _rejected/ (das ist für Fake-Bitrate reserviert).

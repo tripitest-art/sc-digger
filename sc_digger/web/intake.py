@@ -226,8 +226,8 @@ def _reject_reason(t: Track) -> str:
 
 
 def _rejected_path(inbox: Path, name: str) -> str | None:
-    """Wohin ``finalize_quality`` die Datei gelegt hat (_rejected, /clipped oder /duplicate)."""
-    for sub in ("", "clipped", "duplicate"):
+    """Wohin ``finalize_quality`` die Datei gelegt hat (_rejected, /clipped, /duplicate, /unmeasurable oder /corrupt)."""
+    for sub in ("", "clipped", "duplicate", "unmeasurable", "corrupt"):
         candidate = inbox / "_rejected" / sub / name if sub else inbox / "_rejected" / name
         if candidate.exists():
             return str(candidate)

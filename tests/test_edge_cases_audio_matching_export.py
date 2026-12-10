@@ -132,6 +132,7 @@ class TestFfprobeAndQualityEdgeCases:
         }
         monkeypatch.setattr(quality, "probe", lambda _p: fake_probe)
         monkeypatch.setattr(quality, "spectral_cutoff_hz", lambda *_a, **_kw: 21500.0)
+        monkeypatch.setattr(quality, "verify_audio_integrity", lambda _p: (True, ""))
         monkeypatch.setattr(quality, "loudness_report", lambda _p: {
             "integrated_lufs": -5.8, "true_peak_dbfs": 0.4, "loudness_range_lu": 4.2,
         })
@@ -152,6 +153,7 @@ class TestFfprobeAndQualityEdgeCases:
         }
         monkeypatch.setattr(quality, "probe", lambda _p: fake_probe)
         monkeypatch.setattr(quality, "spectral_cutoff_hz", lambda *_a, **_kw: 21000.0)
+        monkeypatch.setattr(quality, "verify_audio_integrity", lambda _p: (True, ""))
         monkeypatch.setattr(quality, "loudness_report", lambda _p: {
             "integrated_lufs": -6.0, "true_peak_dbfs": 0.0, "loudness_range_lu": 4.0,
         })

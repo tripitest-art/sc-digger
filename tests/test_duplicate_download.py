@@ -69,8 +69,8 @@ def dup_env(tmp_path, monkeypatch):
     return cfg, inbox, dl_file
 
 
-def test_existing_target_file_in_rejected_duplicate_is_overwritten(dup_env):
-    """Ist in _rejected/duplicate/ schon eine Datei gleichen Namens, wird sie ersetzt, ohne Fehler."""
+def test_existing_target_file_in_rejected_duplicate_is_preserved_without_collision(dup_env):
+    """Ist in _rejected/duplicate/ schon eine Datei gleichen Namens, wird sie nicht überschrieben."""
     cfg, inbox, dl_file = dup_env
     rej_dir = inbox / "_rejected" / "duplicate"
     rej_dir.mkdir(parents=True)
@@ -83,7 +83,8 @@ def test_existing_target_file_in_rejected_duplicate_is_overwritten(dup_env):
     assert res is None
     assert not dl_file.exists()
     assert existing_rej.exists()
-    assert existing_rej.read_bytes() == b"new-content"
+    assert existing_rej.read_bytes() == b"old-stale-content"
+    assert (rej_dir / f"{dl_file.stem}_1{dl_file.suffix}").read_bytes() == b"new-content"
     assert t.duplicate_of == "/music/Schranz/Existing & Rare <Tune>.wav"
 
 
