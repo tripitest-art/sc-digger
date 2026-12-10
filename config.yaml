@@ -277,6 +277,30 @@ cues:
   # für jeden neuen Inbox-Track wird ein Job in die Queue gelegt, der Worker holt die Datei
   # über /api/jobs/<id>/audio und meldet das Ergebnis über /api/jobs/<id>/complete zurück.
   auto_queue: true
+  # Automatische lokale Cue-Erkennung (sc_digger/cue_analyzer.py, 150–165 BPM Schranz / Hard Techno)
+  # BPM-Suchfenster inkl. Halbzeit-Schutz (~75–85 BPM wird auf ×2 gehoben)
+  bpm_min: 148
+  bpm_max: 170
+  # Quantisierungsraster für alle Cue-Zeitpunkte in Takten (4 Takte = 16 Beats oder 8 Takte = 32 Beats)
+  quantize_bars: 8
+  # Mindest-Konfidenz (0.0–1.0): Bei flachen/durchgehenden Tracks darunter greift der Fallback
+  # (nur zuverlässige Marker wie Intro/Outro statt geratener Build-ups/Drops).
+  min_confidence: 0.55
+  # Rekordbox-XML-Writer (sc_digger/rekordbox_xml.py):
+  #   memory = nur Memory Cues (Num="-1")
+  #   hot    = nur Hot Cues (Num="0..7" mit RGB-Farbcodes)
+  #   both   = Hot Cues + Memory Cues
+  xml_mode: both
+  # Präfix automatisch verwalteter Cue-Namen (trennt Auto-Cues beim Merge sauber von manuellen Cues)
+  auto_prefix: "[Auto]"
+  # Vor dem atomaren Überschreiben einer bestehenden XML ein Backup (<datei>.bak) anlegen
+  xml_backup: true
+  # RGB-Farbcodes (Hex #RRGGBB) für Hot Cues pro erkannter Sektion
+  colors:
+    intro: "#00FF00"
+    buildup: "#FFFF00"
+    drop: "#FF0000"
+    outro: "#0080FF"
 
 embeddings:
   # Für jeden neuen Inbox-Track einen Embedding-Job in die Queue legen (GPU-Worker).

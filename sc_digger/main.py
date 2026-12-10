@@ -1660,6 +1660,68 @@ def run_scout(cfg: Config, *, dry_run: bool = False) -> ScoutErgebnis:
     return ScoutErgebnis(written, fehler)
 
 
+def run_auto_cues(
+    cfg: Config,
+    *,
+    xml_path: str | Path | None = None,
+    audio_path: str | Path | None = None,
+    mode: str | None = None,
+    quantize_bars: int | None = None,
+    min_confidence: float | None = None,
+    no_backup: bool = False,
+    dry_run: bool = False,
+) -> Any:
+    """Analysiert Audiodateien automatisch auf Cues und schreibt sie idempotent in eine Rekordbox-XML."""
+    from .cue_analyzer import CueAnalyzerConfig
+    from .rekordbox_xml import RekordboxXmlConfig, analyze_and_update_xml
+
+    rb_cfg = cfg.raw.get("rekordbox") or {}
+    dl_cfg = cfg.raw.get("download") or {}
+
+    target_xml = xml_path or rb_cfg.get("xml_path")
+    if not target_xml:
+        raise ValueError("Kein Rekordbox-XML-Pfad angegeben (--xml oder rekordbox.xml_path)")
+
+    target_audio = audio_path or dl_cfg.get("inbox_dir")
+    if not target_audio:
+        raise ValueError("Kein Audio-Pfad angegeben (--path oder download.inbox_dir)")
+
+    base_an = CueAnalyzerConfig.from_config(cfg)
+    an_cfg = CueAnalyzerConfig(
+        bpm_min=base_an.bpm_min,
+        bpm_max=base_an.bpm_max,
+        quantize_bars=quantize_bars if quantize_bars is not None else base_an.quantize_bars,
+        min_confidence=min_confidence if min_confidence is not None else base_an.min_confidence,
+    )
+
+    base_xml = RekordboxXmlConfig.from_config(cfg)
+    xml_cfg = RekordboxXmlConfig(
+        cue_mode=mode if mode is not None else base_xml.cue_mode,
+        auto_prefix=base_xml.auto_prefix,
+        backup_existing=False if no_backup else base_xml.backup_existing,
+        colors=base_xml.colors,
+        path_map=base_xml.path_map,
+    )
+
+    collection_dir = dl_cfg.get("collection_dir") or None
+    report = analyze_and_update_xml(
+        Path(target_xml),
+        [Path(target_audio)],
+        analyzer_config=an_cfg,
+        xml_config=xml_cfg,
+        dry_run=dry_run,
+        collection_dir=collection_dir,
+    )
+    prefix = "[DRY-RUN] " if report.dry_run else ""
+    print(
+        f"{prefix}Auto-Cues -> {report.xml_path}: "
+        f"{report.tracks_matched} Tracks gematcht, {len(report.tracks_unmatched)} nicht gefunden | "
+        f"Auto-Cues: {report.auto_cues_written} geschrieben ({report.auto_cues_removed} ersetzt), "
+        f"manuelle erhalten: {report.manual_cues_preserved}"
+    )
+    return report
+
+
 # ------------------------------------------------------------------ CLI
 def cli() -> None:
     common = argparse.ArgumentParser(add_help=False)
@@ -1745,6 +1807,19 @@ def cli() -> None:
     rq.add_argument("--timeout-minutes", type=int,
                     help="Zeitgrenze in Minuten für alle Job-Typen (Standard: je Job-Typ)")
 
+    ac = sub.add_parser("auto-cues", parents=[common],
+                        help="Automatische Cue-Erkennung (148–170 BPM) + idempotenter Rekordbox-XML-Merge")
+    ac.add_argument("--xml", help="Pfad zur bestehenden Rekordbox-XML (Standard: rekordbox.xml_path)")
+    ac.add_argument("--path", help="Audiodatei oder Ordner (Standard: download.inbox_dir)")
+    ac.add_argument("--mode", dest="cue_mode", choices=("memory", "hot", "both"),
+                    help="Cue-Modus: memory, hot oder both (Standard: cues.xml_mode)")
+    ac.add_argument("--quantize-bars", type=int, choices=(4, 8),
+                    help="Quantisierungsraster in Takten: 4 oder 8 (Standard: cues.quantize_bars)")
+    ac.add_argument("--min-confidence", type=float,
+                    help="Mindest-Konfidenz für Build-up/Drop (0.0–1.0)")
+    ac.add_argument("--no-backup", action="store_true",
+                    help="Kein .bak-Backup vor dem atomaren Überschreiben anlegen")
+
     a = ap.parse_args()
     install_redacting_logging(logging.DEBUG if a.verbose else logging.INFO)
     cfg = Config.load(a.config)
@@ -1800,6 +1875,17 @@ def cli() -> None:
             logged("kaufliste", lambda: _output.send_kaufliste(cfg, dry_run=a.dry_run))
         elif a.mode == "requeue":
             run_requeue_cmd(cfg, timeout_minutes=a.timeout_minutes)
+        elif a.mode == "auto-cues":
+            run_auto_cues(
+                cfg,
+                xml_path=a.xml,
+                audio_path=a.path,
+                mode=a.cue_mode,
+                quantize_bars=a.quantize_bars,
+                min_confidence=a.min_confidence,
+                no_backup=a.no_backup,
+                dry_run=a.dry_run,
+            )
         else:
             run_discover(cfg, a.dry_run, a.no_telegram)
 
