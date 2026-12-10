@@ -12,6 +12,7 @@ einer Exception. Der Bot darf an einer kaputten Datei nie sterben.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 from pathlib import Path
 
@@ -59,7 +60,11 @@ def _decode_mono(path: Path, sample_rate: int) -> np.ndarray | None:
         )
         return None
 
-    audio = np.frombuffer(result.stdout, dtype="<f4")
+    raw = result.stdout or b""
+    usable = len(raw) - (len(raw) % 4)
+    if usable <= 0:
+        return None
+    audio = np.frombuffer(raw[:usable], dtype="<f4")
     if audio.size == 0:
         return None
     return audio
@@ -86,7 +91,7 @@ def _has_audio_stream(path: Path) -> bool:
             [
                 "ffprobe", "-v", "error", *LOCAL_ONLY, "-select_streams", "a:0",
                 "-show_entries", "stream=codec_name",
-                "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+                "-of", "default=noprint_wrappers=1:nokey=1", os.path.abspath(os.fspath(path)),
             ],
             capture_output=True,
             timeout=_PROBE_TIMEOUT_S,

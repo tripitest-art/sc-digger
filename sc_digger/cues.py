@@ -158,7 +158,13 @@ def extract_string_tags(audio: Any, ext: str, tags: Sequence[str]) -> dict[str, 
                 vals = audio.get(_m4a_freeform_key(tag))
                 if vals:
                     first = vals[0]
-                    out[tag] = first.decode("utf-8") if isinstance(first, bytes) else str(first)
+                    if isinstance(first, bytes):
+                        try:
+                            out[tag] = first.decode("utf-8")
+                        except UnicodeDecodeError:
+                            continue
+                    else:
+                        out[tag] = str(first)
     except Exception:
         return out
     return out
@@ -453,10 +459,16 @@ def apply_cue_result(
             return False
 
         cues_value = result.get("cues")
-        rb_cues = json.dumps(cues_value, ensure_ascii=False) if cues_value is not None else None
+        rb_cues = (
+            json.dumps(cues_value, ensure_ascii=False, allow_nan=False)
+            if cues_value is not None
+            else None
+        )
         breakdown_ratio = result.get("breakdown_ratio")
         if breakdown_ratio is not None:
             breakdown_ratio = float(breakdown_ratio)
+            if not math.isfinite(breakdown_ratio):
+                raise ValueError(f"Ungültiges breakdown_ratio: {breakdown_ratio!r}")
 
         if rb_cues is not None or breakdown_ratio is not None:
             db.upsert_track(TrackRecord(

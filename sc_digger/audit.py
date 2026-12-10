@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import logging
+import math
 import os
 import re
 import tempfile
@@ -38,7 +39,10 @@ from .rekordbox import (
     VERSION_TYPE_PLAYLISTS,
     _bpm_sort_key,
     _camelot_sort_key,
+    _finite_nonneg,
+    _finite_pos,
     _playlist_folder,
+    _xml_safe,
     generate_hot_cues,
     laptop_location,
 )
@@ -964,43 +968,44 @@ def export_collection_xml(
 
     coll = ET.SubElement(root, "COLLECTION", {"Entries": str(len(mapped))})
     for track_id, t, loc in mapped:
+        safe_dur = _finite_nonneg(t.duration_s) or 0.0
+        safe_bpm = _finite_pos(t.bpm)
+        safe_lufs = t.lufs if (t.lufs is not None and math.isfinite(t.lufs)) else None
         attr = {
             "TrackID": track_id,
-            "Name": t.title,
-            "Artist": t.artist,
-            "Genre": t.genre,
+            "Name": _xml_safe(t.title),
+            "Artist": _xml_safe(t.artist),
+            "Genre": _xml_safe(t.genre),
             "Kind": KINDS.get(t.path.suffix.lower(), ""),
             "Size": str(t.size),
-            "TotalTime": str(int(round(t.duration_s))),
+            "TotalTime": str(int(round(safe_dur))),
             "DateAdded": t.added.strftime("%Y-%m-%d"),
-            "Comments": t.comment,
-            "Tonality": t.key,
-            "Location": loc,
+            "Comments": _xml_safe(t.comment),
+            "Tonality": _xml_safe(t.key),
+            "Location": _xml_safe(loc),
         }
-        if t.bpm is not None:
-            attr["AverageBpm"] = f"{t.bpm:.2f}"
+        if safe_bpm is not None:
+            attr["AverageBpm"] = f"{safe_bpm:.2f}"
         if compact_style_comments:
-            analysis = classify_track(bpm=t.bpm, title=t.title)
-            attr["Comments"] = format_compact_rekordbox_comment(
+            analysis = classify_track(bpm=safe_bpm, title=t.title)
+            attr["Comments"] = _xml_safe(format_compact_rekordbox_comment(
                 analysis,
-                bpm=t.bpm,
+                bpm=safe_bpm,
                 key_camelot=t.key or None,
-                drop1_s=t.drop_s,
-                drop2_s=t.drop2_s,
-                lufs=t.lufs,
-            )
+                drop1_s=_finite_nonneg(t.drop_s),
+                drop2_s=_finite_nonneg(t.drop2_s),
+                lufs=safe_lufs,
+            ))
         track_node = ET.SubElement(coll, "TRACK", attr)
         # Beatgrid-Anker vor den Cue-Marken, damit er erstes TRACK-Kind bleibt (wie build_xml).
-        if grid_anchor and t.first_kick_s is not None and t.bpm is not None:
-            kick_s = float(t.first_kick_s)
-            anchor_bpm = float(t.bpm)
-            if kick_s >= 0 and anchor_bpm > 0:
-                ET.SubElement(track_node, "TEMPO", {
-                    "Beginning": f"{kick_s:.3f}",
-                    "Bpm": f"{anchor_bpm:.2f}",
-                    "Metro": "4/4",
-                    "Battito": "1",
-                })
+        kick_s = _finite_nonneg(t.first_kick_s)
+        if grid_anchor and kick_s is not None and safe_bpm is not None:
+            ET.SubElement(track_node, "TEMPO", {
+                "Beginning": f"{kick_s:.3f}",
+                "Bpm": f"{safe_bpm:.2f}",
+                "Metro": "4/4",
+                "Battito": "1",
+            })
         _append_cue_marks(
             track_node,
             t,

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import base64
+import binascii
 from dataclasses import dataclass
 import json
 import logging
+import math
 from pathlib import Path
 import struct
 import subprocess
@@ -77,6 +79,12 @@ def compute_fingerprint(
 
         duration = float(data["duration"])
         values = [int(v) & 0xFFFFFFFF for v in raw_fp]
+        if not math.isfinite(duration) or duration <= 0 or not values:
+            log.warning(
+                "Fingerprint ungültig/leer für %s (duration=%r, len=%d)",
+                path, duration, len(values),
+            )
+            return None
         return Fingerprint(values=values, duration=duration)
     except Exception as e:
         log.warning("Fingerprint-Fehler für %s: %s", path, e)
@@ -155,6 +163,8 @@ def decode_fingerprint(text: str) -> list[int]:
     if not text:
         return []
     raw = base64.b64decode(text.encode("ascii"))
+    if len(raw) % 4 != 0:
+        raise ValueError(f"Ungültige Fingerprint-Bytelänge: {len(raw)}")
     n = len(raw) // 4
     return list(struct.unpack(f"<{n}I", raw))
 
@@ -168,8 +178,13 @@ def find_same_recording(fp: Fingerprint, db: "TrackDB") -> "TrackRecord | None":
     same_fn = getattr(sys.modules[__name__], "same_recording", same_recording)
     for c in candidates:
         if c.fingerprint and c.fingerprint_duration is not None:
+            try:
+                vals = decode_fingerprint(c.fingerprint)
+            except (ValueError, binascii.Error, UnicodeEncodeError, struct.error) as e:
+                log.warning("Ungültiger Fingerprint in DB übersprungen (%s): %s", c.path, e)
+                continue
             c_fp = Fingerprint(
-                values=decode_fingerprint(c.fingerprint),
+                values=vals,
                 duration=c.fingerprint_duration,
             )
             if same_fn(fp, c_fp):
@@ -185,10 +200,20 @@ def duplicate_groups(records: list["TrackRecord"]) -> list[list["TrackRecord"]]:
     transitiv (A~B und B~C -> eine Gruppe). Jede Gruppe nach path sortiert, Gruppen nach dem
     ersten path sortiert.
     """
-    valid: list["TrackRecord"] = [
-        r for r in records
-        if r.fingerprint and r.fingerprint_duration is not None
-    ]
+    valid: list["TrackRecord"] = []
+    decoded: dict[int, list[int]] = {}
+    for idx, r in enumerate(records):
+        if not (r.fingerprint and r.fingerprint_duration is not None):
+            continue
+        if not math.isfinite(r.fingerprint_duration):
+            continue
+        try:
+            vals = decode_fingerprint(r.fingerprint)
+        except (ValueError, binascii.Error, UnicodeEncodeError, struct.error) as e:
+            log.warning("Ungültiger Fingerprint in DB übersprungen (%s): %s", r.path, e)
+            continue
+        valid.append(r)
+        decoded[id(r)] = vals
     if len(valid) < 2:
         return []
 
@@ -196,7 +221,7 @@ def duplicate_groups(records: list["TrackRecord"]) -> list[list["TrackRecord"]]:
     valid.sort(key=lambda r: (r.fingerprint_duration, r.id if r.id is not None else 0))
 
     fps = [
-        Fingerprint(values=decode_fingerprint(r.fingerprint), duration=r.fingerprint_duration)
+        Fingerprint(values=decoded[id(r)], duration=r.fingerprint_duration)
         for r in valid
     ]
 
