@@ -135,6 +135,13 @@ Mit `--check-adopted` gleicht der Audit die Inbox per Audio-Fingerprint mit der 
 markiert übernommene Tracks mit Datum (`adopted_at`, Feedback `like`; ein 👎 bleibt stehen). Der
 Container führt das täglich per Cron aus (`45 6 * * *`, vor dem `discover`-Lauf).
 
+Unabhängig von den Optionen meldet jeder Audit-Lauf zusätzlich **Inbox-Zeilen ohne Datei**: Zeilen
+mit `status='inbox'`, deren Pfad im laufenden Prozess keine Datei mehr ist. Die Zahl steht in der
+Terminal-Ausgabe (`INBOX-ZEILEN OHNE DATEI: <n>`) und im HTML-Bericht samt Pfaden. Der Check ist
+rein lesend — er markiert keine Zeile, löscht nichts und fasst weder Inbox noch Sammlung an
+(Goldene Regel 4). Er läuft im Container, weil die DB absolute Server-Pfade speichert; außerhalb
+des Containers ohne `/music`-Einbindung meldet er jede Inbox-Zeile als fehlend.
+
 Im Web-Dashboard bietet die Seite `/audit` eine Übersicht über den Sammlungs-Audit: Sie erklärt die Prüfschritte und Optionen (`check-adopted`, `analyze-structure`, `write-tags`, `export-xml`), startet den Audit mit `--check-adopted` über das Wartungsgerüst und verlinkt auf den zuletzt geschriebenen HTML-Bericht (`/api/audit/report`). Die schreibenden Optionen (`--write-tags`, `--export-xml`) bleiben aus Sicherheitsgründen der CLI vorbehalten.
 
 ## Rekordbox
