@@ -14,7 +14,7 @@ import json
 import logging
 import math
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from sc_digger import phrase
 from sc_digger.db import TrackDB, TrackRecord
@@ -45,23 +45,24 @@ def _m4a_freeform_key(tag: str) -> str:
     return f"----:com.apple.iTunes:{tag}"
 
 
-def _write_string_tag(path: Path, tag: str, value: str) -> bool:
-    """Schreibt value in den Tag tag im formatspezifischen Ablageort. True bei Erfolg.
+def write_string_tags(path: Path, values: Mapping[str, str]) -> bool:
+    """Schreibt mehrere String-Tags in einem einzigen Mutagen-Öffnen/Speichern-Zyklus.
 
-    Ablage wie die Lautheits-Tags in organize.py: MP3/WAV/AIFF als ID3-TXXX-Frame mit
-    desc = tag, FLAC als Vorbis-Kommentar, M4A als Freeform. False (kein Fehler) bei nicht
-    existierender Datei, unbekanntem Format und jedem Schreibfehler. Wirft nie.
+    True bei Erfolg (oder wenn values leer ist und die Datei existiert), False bei nicht
+    existierender Datei, unbekanntem Format oder jedem Schreibfehler. Wirft nie.
     """
     path = Path(path)
+    if not values:
+        return path.is_file()
     try:
         if not path.is_file():
-            log.warning("Datei existiert nicht für Tag %s: %s", tag, path)
+            log.warning("Datei existiert nicht für Tags %s: %s", ", ".join(values), path)
             return False
 
         try:
-            import mutagen
+            import mutagen  # noqa: F401
         except ImportError:
-            log.warning("mutagen nicht installiert – Tag %s übersprungen", tag)
+            log.warning("mutagen nicht installiert – Tags übersprungen")
             return False
 
         ext = path.suffix.lower()
@@ -87,15 +88,17 @@ def _write_string_tag(path: Path, tag: str, value: str) -> bool:
                     audio.add_tags()
                 tags = audio.tags
 
-            tags.delall(f"TXXX:{tag}")
-            tags.add(TXXX(encoding=3, desc=tag, text=[value]))
+            for tag, value in values.items():
+                tags.delall(f"TXXX:{tag}")
+                tags.add(TXXX(encoding=3, desc=tag, text=[value]))
             tags.save(str(path))
             return True
 
         if ext == ".flac":
             from mutagen.flac import FLAC
             audio = FLAC(str(path))
-            audio[tag] = value
+            for tag, value in values.items():
+                audio[tag] = value
             audio.save()
             return True
 
@@ -104,71 +107,104 @@ def _write_string_tag(path: Path, tag: str, value: str) -> bool:
             audio = MP4(str(path))
             if audio.tags is None:
                 audio.add_tags()
-            key = _m4a_freeform_key(tag)
-            if key in audio.tags:
-                del audio.tags[key]
-            audio[key] = [value.encode("utf-8")]
+            for tag, value in values.items():
+                key = _m4a_freeform_key(tag)
+                if key in audio.tags:
+                    del audio.tags[key]
+                audio[key] = [value.encode("utf-8")]
             audio.save()
             return True
 
-        log.warning("Unbekanntes Format für Tag %s: %s", tag, path)
+        log.warning("Unbekanntes Format für Tags %s: %s", ", ".join(values), path)
         return False
 
     except Exception as e:
-        log.warning("Tag %s schreiben fehlgeschlagen für %s: %s", tag, path, e)
+        log.warning("Tags %s schreiben fehlgeschlagen für %s: %s", ", ".join(values), path, e)
         return False
+
+
+def _write_string_tag(path: Path, tag: str, value: str) -> bool:
+    """Schreibt value in den Tag tag im formatspezifischen Ablageort. True bei Erfolg.
+
+    Ablage wie die Lautheits-Tags in organize.py: MP3/WAV/AIFF als ID3-TXXX-Frame mit
+    desc = tag, FLAC als Vorbis-Kommentar, M4A als Freeform. False (kein Fehler) bei nicht
+    existierender Datei, unbekanntem Format und jedem Schreibfehler. Wirft nie.
+    """
+    return write_string_tags(path, {tag: value})
+
+
+def extract_string_tags(audio: Any, ext: str, tags: Sequence[str]) -> dict[str, str | None]:
+    """Liest mehrere String-Tags aus einem bereits geöffneten Mutagen-Objekt (wirft nie)."""
+    out: dict[str, str | None] = {tag: None for tag in tags}
+    if audio is None or not tags:
+        return out
+    try:
+        ext = ext.lower()
+        if ext in _ID3_EXTS:
+            id3_tags = getattr(audio, "tags", audio)
+            if id3_tags is None:
+                return out
+            for tag in tags:
+                frame = id3_tags.get(f"TXXX:{tag}")
+                if frame is not None and getattr(frame, "text", None):
+                    out[tag] = str(frame.text[0])
+        elif ext == ".flac":
+            for tag in tags:
+                vals = audio.get(tag)
+                if vals:
+                    out[tag] = str(vals[0])
+        elif ext == ".m4a":
+            for tag in tags:
+                vals = audio.get(_m4a_freeform_key(tag))
+                if vals:
+                    first = vals[0]
+                    out[tag] = first.decode("utf-8") if isinstance(first, bytes) else str(first)
+    except Exception:
+        return out
+    return out
+
+
+def read_string_tags(path: Path, tags: Sequence[str]) -> dict[str, str | None]:
+    """Liest mehrere String-Tags in einem einzigen Mutagen-Dateizugriff (wirft nie)."""
+    out: dict[str, str | None] = {tag: None for tag in tags}
+    if not tags:
+        return out
+    path = Path(path)
+    try:
+        if not path.is_file():
+            return out
+
+        try:
+            import mutagen
+        except ImportError:
+            return out
+
+        ext = path.suffix.lower()
+        audio: Any = None
+        if ext == ".mp3":
+            from mutagen.id3 import ID3
+            audio = ID3(str(path))
+        elif ext in (".wav", ".aif", ".aiff"):
+            audio = mutagen.File(str(path))
+        elif ext == ".flac":
+            from mutagen.flac import FLAC
+            audio = FLAC(str(path))
+        elif ext == ".m4a":
+            from mutagen.mp4 import MP4
+            audio = MP4(str(path))
+        else:
+            return out
+
+        return extract_string_tags(audio, ext, tags)
+    except Exception:
+        return out
 
 
 def _read_string_tag(path: Path, tag: str) -> str | None:
     """Liest den Tag tag als Rohstring. None, wenn er fehlt, die Datei nicht lesbar ist oder
     das Format keine Tags kennt. Wirft nie.
     """
-    path = Path(path)
-    try:
-        if not path.is_file():
-            return None
-
-        try:
-            import mutagen
-        except ImportError:
-            return None
-
-        ext = path.suffix.lower()
-
-        raw: str | None = None
-        if ext == ".mp3":
-            from mutagen.id3 import ID3
-            tags = ID3(str(path))
-            frame = tags.get(f"TXXX:{tag}")
-            if frame is not None and getattr(frame, "text", None):
-                raw = str(frame.text[0])
-        elif ext in (".wav", ".aif", ".aiff"):
-            audio = mutagen.File(str(path))
-            tags = audio.tags if audio is not None else None
-            frame = tags.get(f"TXXX:{tag}") if tags is not None else None
-            if frame is not None and getattr(frame, "text", None):
-                raw = str(frame.text[0])
-        elif ext == ".flac":
-            from mutagen.flac import FLAC
-            audio = FLAC(str(path))
-            vals = audio.get(tag)
-            if vals:
-                raw = str(vals[0])
-        elif ext == ".m4a":
-            from mutagen.mp4 import MP4
-            audio = MP4(str(path))
-            vals = audio.get(_m4a_freeform_key(tag))
-            if vals:
-                first = vals[0]
-                raw = first.decode("utf-8") if isinstance(first, bytes) else str(first)
-
-        if raw is None:
-            return None
-
-        return raw
-
-    except Exception:
-        return None
+    return read_string_tags(path, (tag,)).get(tag)
 
 
 def _parse_seconds(raw: str | None) -> float | None:
@@ -263,10 +299,52 @@ def write_breakdown_tag(path: Path, seconds: float, kind: str | None = None) -> 
     if not _valid_seconds(seconds):
         log.warning("Ungültiger Breakdown-Wert für %s: %r", path, seconds)
         return False
-    ok = _write_string_tag(path, BREAKDOWN_TAG, f"{float(seconds):.3f}")
+    batch: dict[str, str] = {BREAKDOWN_TAG: f"{float(seconds):.3f}"}
     if kind is not None:
-        ok = _write_string_tag(path, BREAKDOWN_KIND_TAG, str(kind)) and ok
-    return ok
+        batch[BREAKDOWN_KIND_TAG] = str(kind)
+    return write_string_tags(path, batch)
+
+
+def write_cue_tags(
+    path: Path,
+    *,
+    first_kick_s: float | None = None,
+    drop_s: float | None = None,
+    drop2_s: float | None = None,
+    breakdown_s: float | None = None,
+    breakdown_kind: str | None = None,
+) -> bool:
+    """Schreibt alle übergebenen Cue-Tags in einem einzigen Schreibvorgang.
+
+    Ungültige Einzelwerte werden mit Warnung übersprungen (und markieren das Gesamtergebnis
+    als False), gültige Werte derselben Gruppe werden dennoch geschrieben. True, wenn
+    mindestens ein Tag geschrieben wurde und kein Schreib-/Validierungsfehler auftrat.
+    Wirft nie.
+    """
+    path = Path(path)
+    batch: dict[str, str] = {}
+    all_valid = True
+
+    def _add_sec(tag: str, label: str, val: float | None) -> bool:
+        nonlocal all_valid
+        if val is None:
+            return False
+        if not _valid_seconds(val):
+            log.warning("Ungültiger %s-Wert für %s: %r", label, path, val)
+            all_valid = False
+            return False
+        batch[tag] = f"{float(val):.3f}"
+        return True
+
+    _add_sec(FIRST_KICK_TAG, "First-Kick", first_kick_s)
+    _add_sec(DROP_TAG, "Drop", drop_s)
+    _add_sec(DROP2_TAG, "Drop2", drop2_s)
+    if _add_sec(BREAKDOWN_TAG, "Breakdown", breakdown_s) and breakdown_kind is not None:
+        batch[BREAKDOWN_KIND_TAG] = str(breakdown_kind)
+
+    if not batch:
+        return False
+    return write_string_tags(path, batch) and all_valid
 
 
 def read_breakdown_tag(path: Path) -> float | None:
@@ -310,18 +388,13 @@ def write_stem_cues(path: Path, result: StemAnalysisResult, *, bpm: float | None
             breakdown_s = phrase.quantize_to_phrase(breakdown_s, first_kick, bpm,
                                                     downbeats=downbeats)
 
-    wrote = False
-    ok = True
-    if first_kick is not None:
-        wrote = True
-        ok = write_first_kick_tag(path, first_kick) and ok
-    if result.drops and drop_s is not None:
-        wrote = True
-        ok = write_drop_tag(path, drop_s) and ok
-    if breakdown is not None and breakdown_s is not None:
-        wrote = True
-        ok = write_breakdown_tag(path, breakdown_s, breakdown.kind) and ok
-    return wrote and ok
+    return write_cue_tags(
+        path,
+        first_kick_s=first_kick,
+        drop_s=drop_s if result.drops else None,
+        breakdown_s=breakdown_s if breakdown is not None else None,
+        breakdown_kind=breakdown.kind if breakdown is not None else None,
+    )
 
 
 def _write_inbox_cues(path: Path, result: dict[str, Any], inbox_dir: Path | str | None) -> None:
@@ -338,18 +411,14 @@ def _write_inbox_cues(path: Path, result: dict[str, Any], inbox_dir: Path | str 
     except (OSError, RuntimeError, ValueError):
         return
 
-    first_kick = result.get("first_kick_s")
-    if first_kick is not None:
-        write_first_kick_tag(path, first_kick)
-    drop_s = result.get("drop_s")
-    if drop_s is not None:
-        write_drop_tag(path, drop_s)
-    drop2_s = result.get("drop2_s")
-    if drop2_s is not None:
-        write_drop2_tag(path, drop2_s)
-    breakdown_s = result.get("breakdown_s")
-    if breakdown_s is not None:
-        write_breakdown_tag(path, breakdown_s, result.get("breakdown_kind"))
+    write_cue_tags(
+        path,
+        first_kick_s=result.get("first_kick_s"),
+        drop_s=result.get("drop_s"),
+        drop2_s=result.get("drop2_s"),
+        breakdown_s=result.get("breakdown_s"),
+        breakdown_kind=result.get("breakdown_kind"),
+    )
 
 
 def apply_cue_result(
