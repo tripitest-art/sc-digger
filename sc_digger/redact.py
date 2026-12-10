@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import traceback
 
 _TG_TOKEN_RE = re.compile(r"bot\d{5,}:[A-Za-z0-9_-]{20,}")
 _SECRET_ENV = (
@@ -55,15 +56,35 @@ class RedactingFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
-            rendered = record.getMessage()
-            cleaned = redact(rendered)
-            if cleaned != rendered:
-                record.msg = cleaned
-                record.args = None
+            # record.args bleibt erhalten: Uvicorns AccessFormatter entpackt das Tupel in fünf
+            # Felder (client_addr, method, full_path, http_version, status_code). Ein Filter, der
+            # args auf None setzt, lässt dort pro Zugriffszeile einen "--- Logging error ---" werfen.
+            # Deshalb einzeln maskieren und Länge, Reihenfolge und Typen unverändert lassen.
+            args = record.args
+            if isinstance(args, tuple):
+                args = tuple(redact(a) if isinstance(a, str) else a for a in args)
+            elif isinstance(args, dict):
+                args = {key: redact(value) if isinstance(value, str) else value
+                        for key, value in args.items()}
+            # Die Format-Zeichenkette selbst kann ebenfalls einen Geheimwert tragen.
+            msg = redact(record.msg)
+            # Tracebacks entstehen erst beim Formatieren; uvicorn.error hängt einen eigenen
+            # Formatter an, der den Root-Formatter nicht nutzt. Deshalb den Text vorab maskieren
+            # und zwischenspeichern — logging.Formatter nutzt record.exc_text, wenn es gesetzt ist.
+            if record.exc_info and not record.exc_text:
+                exc_text = redact("".join(traceback.format_exception(*record.exc_info)))
+            else:
+                exc_text = record.exc_text
+            stack_info = redact(record.stack_info) if record.stack_info else record.stack_info
         except Exception:
             # Fail-closed: im Fehlerfall lieber komplett maskieren als unmaskierte Daten loggen.
             record.msg = "***"
             record.args = None
+            return True
+        record.msg = msg
+        record.args = args
+        record.exc_text = exc_text
+        record.stack_info = stack_info
         return True
 
 
