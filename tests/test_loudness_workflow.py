@@ -258,6 +258,88 @@ def test_mp3_broken_untouched_and_opt_in_behavior(tmp_path):
     assert rep_on["integrated_lufs"] == pytest.approx(-8.51, abs=0.05)
 
 
+def test_mp3_global_gain_preserves_short_blocks_and_stream_integrity(tmp_path):
+    """Transientes Material mit window_switching_flag=1 (Short Blocks) bleibt fehlerfrei und exakt skaliert."""
+    from sc_digger.quality import verify_audio_integrity
+
+    sr = 44100
+    raw = tmp_path / "transients.f32"
+    sig = np.zeros((sr * 4, 2), dtype=np.float32)
+    for i in range(0, sr * 4, sr // 4):
+        sig[i : i + 64] = 0.8
+    raw.write_bytes(sig.tobytes())
+
+    mp3 = tmp_path / "transients.mp3"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", str(raw),
+            "-c:a", "libmp3lame", "-b:a", "320k", str(mp3),
+        ],
+        check=True,
+    )
+
+    # Nachweis, dass die MP3 tatsächlich Short-Block-Granules (window_switching_flag=1) enthält
+    data = mp3.read_bytes()
+    with open(mp3, "rb") as fh:
+        pos = loudness._parse_id3v2_end(fh, len(data))
+    ws1 = 0
+    first = True
+    while pos + 4 <= len(data):
+        if data[pos : pos + 3] == b"TAG":
+            break
+        has_crc, fsize, ssize, ngr, nch, shdr, cbits = loudness._parse_mp3_frame_header(data[pos : pos + 4])
+        side_start = pos + 4 + (2 if has_crc else 0)
+        if not first:
+            sb = data[side_start : side_start + ssize]
+            for gr in range(ngr):
+                for ch in range(nch):
+                    if loudness._read_bits(sb, shdr + (gr * nch + ch) * cbits + 33, 1):
+                        ws1 += 1
+        first = False
+        pos += fsize
+    assert ws1 > 0, "Testsignal muss Short Blocks (window_switching_flag=1) auslösen"
+
+    before = quality.loudness_report(mp3)["integrated_lufs"]
+    assert before is not None
+    ok, applied = loudness.apply_mp3_global_gain(mp3, -4.5)
+    assert ok is True
+    assert applied == pytest.approx(-4.52, abs=0.02)
+
+    after = quality.loudness_report(mp3)["integrated_lufs"]
+    assert after is not None
+    assert abs((after - before) - applied) <= 0.4
+    intact, detail = verify_audio_integrity(mp3)
+    assert intact is True, detail
+
+
+def test_mp3_global_gain_mpeg2_22khz_and_stream_integrity(tmp_path):
+    """MPEG-2 Layer III (22,05 kHz, ch_info_bits=63) skaliert fehlerfrei."""
+    from sc_digger.quality import verify_audio_integrity
+
+    mp3 = tmp_path / "mpeg2.mp3"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=22050:duration=4",
+            "-ac", "2", "-ar", "22050", "-c:a", "libmp3lame", "-b:a", "128k",
+            str(mp3),
+        ],
+        check=True,
+    )
+    before = quality.loudness_report(mp3)["integrated_lufs"]
+    assert before is not None
+    ok, applied = loudness.apply_mp3_global_gain(mp3, -3.0)
+    assert ok is True
+    assert applied == pytest.approx(-3.01, abs=0.02)
+
+    after = quality.loudness_report(mp3)["integrated_lufs"]
+    assert after is not None
+    assert abs((after - before) - applied) <= 0.4
+    intact, detail = verify_audio_integrity(mp3)
+    assert intact is True, detail
+
+
 # ---------------- 5. DB-Persistierung in finish_file() ----------------
 def test_finish_file_persists_loudness_in_trackdb(tmp_path, monkeypatch):
     from sc_digger import main as m

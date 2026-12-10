@@ -442,12 +442,14 @@ def _apply_gain_flac_stream(path: Path, dst: BinaryIO, factor: float, temp_files
                 scaled = f_samples * factor + _tpdf_dither(f_samples.shape)
                 clipped = np.clip(np.round(scaled), -32768, 32767).astype(np.int16)
                 dst_sf.write(clipped)
-            else:
+            elif info.subtype == "PCM_24":
                 samples_24 = block >> 8
                 f_samples = samples_24.astype(np.float64)
                 scaled = f_samples * factor + _tpdf_dither(f_samples.shape)
                 clipped = np.clip(np.round(scaled), -8388608, 8388607).astype(np.int32)
                 dst_sf.write(clipped << 8)
+            else:
+                return False
 
     enc_size = enc_tmp.stat().st_size
     with open(enc_tmp, "rb") as enc_fh:
@@ -669,13 +671,17 @@ def _parse_mp3_frame_header(hdr: bytes) -> tuple[bool, int, int, int, int, int, 
     mode = (hdr[3] >> 6) & 0x03
     n_channels = 1 if mode == 3 else 2
 
-    if mpeg_id == 3:  # MPEG-1
+    if mpeg_id == 3:  # MPEG-1 (ISO/IEC 11172-3 Tabelle 2.4.1.7)
+        # Jede Granule/Channel-Info ist exakt 59 Bit breit – unabhängig von window_switching_flag:
+        # 12 (part2_3_length) + 9 (big_values) + 8 (global_gain, Offset 21) + 4 (scalefac_compress)
+        # + 1 (window_switching_flag) + 22 (entweder 2+1+10+9 bei flag=1 ODER 15+4+3 bei flag=0)
+        # + 1 (preflag) + 1 (scalefac_scale) + 1 (count1table_select) = 59 Bit.
         frame_size = (144 * bitrate_bps) // samplerate + pad
         n_granules = 2
         side_info_size = 17 if n_channels == 1 else 32
         side_hdr_bits = 18 if n_channels == 1 else 20
         ch_info_bits = 59
-    else:  # MPEG-2 / 2.5
+    else:  # MPEG-2 / 2.5 (ISO/IEC 13818-3): 12+9+8+9+1+22+0+1+1 = 63 Bit (ebenfalls konstant)
         frame_size = (72 * bitrate_bps) // samplerate + pad
         n_granules = 1
         side_info_size = 9 if n_channels == 1 else 17
