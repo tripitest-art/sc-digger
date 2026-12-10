@@ -41,6 +41,7 @@ from .cues import write_breakdown_tag, write_drop_tag, write_first_kick_tag
 from .db import TrackDB
 from .diskguard import check_disk
 from .embeddings import backfill_embedding_jobs, enqueue_embedding_job
+from .gpu_wake import request_wake_after_enqueue
 from .health import Health, record_job, record_link_check
 from .intake import AUDIO_EXTS, find_ready_files, track_from_file
 from .models import Config, DownloadKind, Track
@@ -397,10 +398,11 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
                 if centroid_hz is not None and stored.id is not None:
                     db.set_spectral_centroid(stored.id, centroid_hz)
                 # Der GPU-Worker holt den Job per API und schreibt Cues zurück (Issue #349).
+                # Beide Einreih-Wege wecken die Workstation sofort; der Timer bleibt Sicherheitsnetz.
                 if (cfg.raw.get("cues") or {}).get("auto_queue", True):
-                    enqueue_cue_job(db, stored)
+                    enqueue_cue_job(db, stored, cfg=cfg)
                 if (cfg.raw.get("embeddings") or {}).get("auto_queue", False):
-                    enqueue_embedding_job(db, stored)
+                    enqueue_embedding_job(db, stored, cfg=cfg)
         except Exception as e:
             log.warning("Persistieren in TrackDB fehlgeschlagen: %s", e)
             _problem(t, "Track-DB")
@@ -1323,6 +1325,9 @@ def run_embed_backfill(
     """Reiht Embedding-Jobs für vorhandene Tracks ohne Embedding nach, druckt und liefert die Zeile."""
     with TrackDB(cfg["state"]["track_db_path"]) as db:
         s = backfill_embedding_jobs(db, labeled_only=labeled_only, limit=limit, dry_run=dry_run)
+    if not dry_run:
+        # Ein Weckruf für den ganzen Schwung; ohne offene Jobs bleibt die Workstation aus.
+        request_wake_after_enqueue(cfg)
     verb = "würden eingereiht" if dry_run else "eingereiht"
     text = (f"Embedding-Backfill: {s.queued} {verb}, {s.already_queued} schon in der Queue, "
             f"{s.missing_file} ohne Datei ({s.candidates} Kandidaten)")

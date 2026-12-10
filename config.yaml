@@ -266,10 +266,14 @@ embeddings:
   # Erst einschalten, wenn der Worker ein Embedding-Modell hat; sonst bleiben die Jobs offen.
   auto_queue: false
 
-# Workstation-Lauf von Hand (Knopf auf der Statusseite, Issue #628)
+# Workstation-Lauf von Hand (Knopf auf der Statusseite, Issue #628) und beim Einreihen
 gpu_wake:
-  # Sperrzeit zwischen zwei Klicks; der Kaltstart der Workstation dauert 35 bis 50 s
+  # Sperrzeit zwischen zwei Weckversuchen; der Kaltstart der Workstation dauert 35 bis 50 s.
+  # Gilt für den Knopf und für das Wecken beim Einreihen (eine Zustandsdatei, ein Wert).
   cooldown_s: 300
+  # Ein eingereihter Cue- oder Embedding-Job weckt die Workstation sofort. Aus = nur der
+  # stündliche Timer (Sicherheitsnetz) und der Knopf auf der Statusseite.
+  trigger_on_enqueue: true
   # Wake-Proxy-URL (optional; bleibt im Repo leer, wird von SC_DIGGER_WAKE_URL übersteuert)
   wake_url: ""
   # Alarm (Telegram, Alarmliste), wenn ein offener Job so viele Tage unbearbeitet wartet

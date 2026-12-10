@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .fingerprint import decode_fingerprint
+from .gpu_wake import request_wake_after_enqueue
 from .tags import normalize_tag
 
 log = logging.getLogger(__name__)
@@ -1310,15 +1311,20 @@ class TrackDB:
         self.db.commit()
 
 
-def enqueue_cue_job(db: TrackDB, track: TrackRecord) -> JobRecord | None:
+def enqueue_cue_job(db: TrackDB, track: TrackRecord, *, cfg: Any | None = None) -> JobRecord | None:
     """Reiht einen Cue-Analyse-Job für den Track ein (``JobType.CUES``).
 
     Payload: ``{"track_id", "path", "format"}``. Ohne ``track.id`` gibt es nichts
     einzureihen (der Track liegt dann noch nicht in der DB) – Rückgabe ``None``.
     DB-Fehler werden nicht geschluckt: der Aufrufer entscheidet, ob sie den Lauf
     betreffen (Goldene Regel 7).
+
+    Mit ``cfg`` stößt das Einreihen einen Weckruf der Workstation an (nicht blockierend, Fehler
+    nur als Warnung im Log): der Timer ist seitdem nur noch das Sicherheitsnetz.
     """
     if track.id is None:
         return None
     payload = {"track_id": track.id, "path": track.path, "format": track.format}
-    return db.enqueue_job(track.id, JobType.CUES, payload=payload)
+    job = db.enqueue_job(track.id, JobType.CUES, payload=payload)
+    request_wake_after_enqueue(cfg)
+    return job
