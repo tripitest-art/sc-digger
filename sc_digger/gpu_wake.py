@@ -6,6 +6,10 @@ Job-Queue, schickt es eine Anfrage an den Wake-Proxy vor der Workstation; der Pr
 Runner dort (``sc-digger-gpu-worker.service``) arbeitet die Queue ab und beendet sich bei
 Leerlauf, das Herunterfahren übernimmt das Idle-Skript der Workstation.
 
+Der Timer ist das Sicherheitsnetz. Regelfall ist der Weckruf direkt beim Einreihen eines Jobs
+(``request_wake_after_enqueue`` → ``web.workstation.request_wake_in_background``); beide Wege
+teilen sich Cooldown und Zustandsdatei der Web-Schicht.
+
 Die Adresse des Proxys steht nur in der Umgebung (``SC_DIGGER_WAKE_URL``), nie im Repo und nie
 in Log oder Meldung.
 """
@@ -152,6 +156,25 @@ def run_wake(db_path: str | Path, wake_url: str, *, post: Callable[..., Any] | N
     if notify is not None:
         notify(f"⚠️ Workstation konnte nicht geweckt werden, {pending} Job(s) bleiben offen.")
     return 1
+
+
+def request_wake_after_enqueue(cfg: Any, *, post: Callable[..., Any] | None = None) -> bool:
+    """Stößt nach dem Einreihen eines Cue-/Embedding-Jobs einen Weckversuch an; wirft nie.
+
+    Der Weckruf läuft in einem Daemon-Thread der Web-Schicht (``web.workstation``), damit das
+    Einreihen nicht auf den Kaltstart der Workstation wartet — ein Weckfehler darf das Einreihen
+    nie scheitern lassen und bleibt eine Warnung im Log. Ohne ``cfg`` (Aufrufer ohne
+    Konfiguration) passiert nichts. True, wenn ein Weckversuch angestoßen wurde.
+    """
+    if cfg is None:
+        return False
+    try:
+        from .web.workstation import request_wake_in_background
+
+        return request_wake_in_background(cfg, post=post) is not None
+    except Exception as exc:  # keine Wiederholung, keine Ausnahme nach oben
+        log.warning("Weckruf nach dem Einreihen fehlgeschlagen (%s)", type(exc).__name__)
+        return False
 
 
 def _telegram_notifier() -> Callable[[str], None] | None:

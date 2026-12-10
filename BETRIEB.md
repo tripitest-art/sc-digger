@@ -187,15 +187,20 @@ Am 25.11.2026 fehlte der Weck-Timer seit seiner Einführung, und die Job-Queue s
   Worker und Timer in Ordnung, arbeitet die Workstation einen Jobtyp nicht ab (z. B. Embeddings
   ohne Modell). Die Entwarnung kommt, sobald kein offener Job mehr so lange wartet.
 
-## GPU-Worker: Workstation tagsüber wecken (Cue- und Embedding-Jobs)
+## GPU-Worker: Workstation wecken (Cue- und Embedding-Jobs)
 
 Die Cue-Jobs (First Kick, Drop, Breakdown) und die Embedding-Jobs (MAEST, Grundlage von Taste-Score und Ähnlichkeitssuche) rechnet die Workstation `nobara-pc`. Sie soll nicht
-dauernd laufen, deshalb weckt der Server sie tagsüber stündlich, aber nur wenn Jobs offen sind.
+dauernd laufen. Deshalb weckt der Server sie, sobald ein solcher Job eingereiht wird — und
+stündlich per Timer als Sicherheitsnetz, falls das Einreihen niemanden erreicht hat.
 
 **Ablauf**
 
 1. Der Tageslauf (07:30), der Digest und Aktionen im Laufe des Tages (Retry, Upload,
-   Taste-Lauf) reihen Cue- und Embedding-Jobs ein.
+   Taste-Lauf) reihen Cue- und Embedding-Jobs ein. **Das Einreihen weckt sofort:**
+   `enqueue_cue_job`/`enqueue_embedding_job` fragen nach jedem neuen Job den Wake-Proxy an
+   (`web/workstation.py`, ein Daemon-Thread). Das Einreihen antwortet unabhängig davon sofort;
+   ein Weckfehler steht nur als Warnung im Log, die Jobs bleiben offen und der Timer holt sie.
+   Abschalten: `gpu_wake.trigger_on_enqueue: false` — dann wecken nur noch Timer und Knopf.
 2. Stündlich von 07:30 bis 23:30 (`OnCalendar=*-*-* 07..23:30:00`) startet
    `sc-digger-gpu-wake.timer` den Dienst `sc-digger-gpu-wake`. Der zählt die offenen Cue- und
    Embedding-Jobs (`python -m sc_digger.gpu_wake`, im Container; andere Job-Typen zählen nicht).
@@ -210,7 +215,12 @@ dauernd laufen, deshalb weckt der Server sie tagsüber stündlich, aber nur wenn
    Auch `systemctl start sc-digger-gpu-wake.service` von Hand beachtet den Cooldown; wer
    sofort erneut wecken will, löscht `gpu_wake_state.json`.
    **Nachtpause:** Zwischen 23:30 und 07:30 weckt der Timer nicht (die Workstation steht im
-   Wohnbereich); Jobs aus dieser Zeit holt der 07:30-Lauf.
+   Wohnbereich); Jobs aus dieser Zeit holt der 07:30-Lauf. Das Einreihen selbst weckt zu jeder
+   Uhrzeit — wer nachts keine Weckung will, setzt `gpu_wake.trigger_on_enqueue: false`.
+   **Ein Cooldown für beide Wege:** Knopf und Einreihen teilen sich Sperrzeit und Zustandsdatei
+   (`gpu_wake.cooldown_s`, Standard 300 s; `state.gpu_wake_state`, im Container
+   `/data/gpu_wake.json`). Ein Klick kurz nach einem Weckruf beim Einreihen meldet deshalb
+   „lauf aktiv“ statt ein zweites Paket zu schicken.
 3. Auf der Workstation startet `sc-digger-gpu-worker` beim Hochfahren, holt Cue- und Embedding-Jobs per
    HTTP vom Dashboard (ohne `--job-type`) und beendet sich nach 300 s ohne Job (`--idle-exit 300`).
 4. Das vorhandene `ollama-idle-shutdown` fährt den PC danach herunter.
@@ -338,7 +348,7 @@ journalctl -u sc-digger-gpu-worker -n 50                 # Workstation: abgearbe
 
 **Von Hand starten**
 
-Statt auf den nächsten Timer-Lauf (stündlich, xx:30) zu warten oder `systemctl start sc-digger-gpu-wake.service` auf dem Server auszuführen, kann der Weckruf auch direkt aus dem Web-Dashboard gestartet werden: In der Karte „⚡ KI-Workstation & Job-Queue" stößt der Knopf „Workstation-Lauf starten" dieselbe Logik an. Gibt es keine offenen Cue- oder Embedding-Jobs, bleibt die Workstation aus. Die Sperrzeit von 300 Sekunden (`gpu_wake.cooldown_s`) schützt vor Mehrfachklicks während des Kaltstarts.
+Statt auf den nächsten Timer-Lauf (stündlich, xx:30) zu warten oder `systemctl start sc-digger-gpu-wake.service` auf dem Server auszuführen, weckt das Einreihen eines Cue- oder Embedding-Jobs die Workstation von selbst (siehe oben). Zusätzlich kann der Weckruf direkt aus dem Web-Dashboard gestartet werden: In der Karte „⚡ KI-Workstation & Job-Queue" stößt der Knopf „Workstation-Lauf starten" dieselbe Logik an. Gibt es keine offenen Cue- oder Embedding-Jobs, bleibt die Workstation aus. Die Sperrzeit von 300 Sekunden (`gpu_wake.cooldown_s`) schützt vor Mehrfachklicks während des Kaltstarts.
 
 ## Inbox auf den Laptop syncen (Syncthing)
 

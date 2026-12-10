@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from .db import JobType
+from .gpu_wake import request_wake_after_enqueue
 
 if TYPE_CHECKING:
     from .db import JobRecord, TrackDB, TrackRecord
@@ -102,13 +103,17 @@ def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
     return max(-1.0, min(1.0, float(sim)))
 
 
-def enqueue_embedding_job(db: TrackDB, track: TrackRecord) -> JobRecord | None:
+def enqueue_embedding_job(db: TrackDB, track: TrackRecord, *,
+                          cfg: Any | None = None) -> JobRecord | None:
     """Reiht einen Embedding-Job für den Track ein (JobType.EMBEDDING).
 
     Liefert None, wenn track.id fehlt/None ist oder für den Track bereits ein
     Embedding gespeichert ist.
     Gibt es schon einen anstehenden oder laufenden Job, wird dieser zurückgegeben (kein Duplikat).
     Sonst wird ein neuer Job eingereiht.
+
+    Mit ``cfg`` stößt ein neu eingereihter Job einen Weckruf der Workstation an (nicht
+    blockierend, Fehler nur als Warnung im Log); ein schon laufender Job löst keinen aus.
     """
     if track.id is None:
         return None
@@ -118,7 +123,9 @@ def enqueue_embedding_job(db: TrackDB, track: TrackRecord) -> JobRecord | None:
     if active is not None:
         return active
     payload = {"track_id": track.id, "path": track.path, "format": track.format}
-    return db.enqueue_job(track.id, JobType.EMBEDDING, payload=payload)
+    job = db.enqueue_job(track.id, JobType.EMBEDDING, payload=payload)
+    request_wake_after_enqueue(cfg)
+    return job
 
 
 # Ein Track gilt als bewertet, wenn Stephan ihn irgendwo markiert hat. `later` zählt bewusst nicht:
@@ -162,6 +169,10 @@ def backfill_embedding_jobs(
 
     Als erster Schritt trägt `TrackDB.fill_sc_ids_from_paths` fehlende `sc_id` aus dem
     Dateinamen nach; im Probelauf wird dabei nichts geschrieben.
+
+    Den Weckruf der Workstation stößt der Aufrufer nach dem Lauf an
+    (`gpu_wake.request_wake_after_enqueue`): ein einziger Weckruf für den ganzen Schwung, und die
+    Funktion bleibt frei von Web-Abhängigkeiten.
     """
     # Issue #749: erst die IDs nachtragen, dann Kandidaten suchen. Sonst gälten bewertete
     # Inbox-Tracks ohne sc_id als unbewertet und würden erst im nächsten Lauf eingereiht.

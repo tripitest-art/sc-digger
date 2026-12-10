@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from ..gpu_wake import request_wake_after_enqueue
 from ..models import Config
 
 log = logging.getLogger(__name__)
@@ -266,6 +267,8 @@ def default_runners(cfg: Config) -> dict[str, Callable[[], str]]:
 
         with TrackDB(cfg["state"]["track_db_path"]) as db:
             summary = backfill_embedding_jobs(db, dry_run=False)
+        # Nach dem Schwung ein Weckruf; request_wake prüft selbst, ob überhaupt Jobs offen sind.
+        request_wake_after_enqueue(cfg)
         # Fehlende Dateien und Kandidaten mit ausgeben: Nur so ist eine 0 als "alles erledigt"
         # von "Dateien fehlen" zu unterscheiden. Ergebnis als Objekt oder Dict, fehlend = 0.
         def wert(name: str) -> int:

@@ -270,7 +270,11 @@ FIELDS: tuple[Field, ...] = (
        "ohne Worker mit Embedding-Modell bleiben die Jobs offen (Standard: aus)."),
     # --- gpu_wake ---
     _f("gpu_wake.cooldown_s", "int", "Cooldown Workstation-Start",
-       "Sperrzeit zwischen zwei Klicks auf den Weck-Knopf in Sekunden (Standard 300s).", min=1),
+       "Sperrzeit zwischen zwei Weckversuchen in Sekunden (Standard 300s); gilt für den Knopf auf "
+       "der Statusseite und für das Wecken beim Einreihen.", min=1),
+    _f("gpu_wake.trigger_on_enqueue", "bool", "Wecken beim Einreihen",
+       "Ein eingereihter Cue- oder Embedding-Job weckt die Workstation sofort; aus = nur der "
+       "stündliche Timer und der Knopf (Standard: an)."),
     _f("gpu_wake.wake_url", "str", "Wake-Proxy-URL",
        "Optionale URL des Wake-Proxys; wird von der Umgebungsvariable SC_DIGGER_WAKE_URL übersteuert.",
        editable=False),
