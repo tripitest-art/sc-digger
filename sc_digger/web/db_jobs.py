@@ -96,10 +96,14 @@ def finish_job(
             job = db.get_job_by_id(int(job_id))
             if job is None:
                 return False
-            db.update_job(int(job_id), status, result=result, error=error)
+            final_status = status
+            final_error = error
             if status == "completed" and _job_value(job.job_type) == "cues":
-                apply_cue_result(db, int(job_id), result or {}, inbox_dir=inbox_dir)
+                if not apply_cue_result(db, int(job_id), result or {}, inbox_dir=inbox_dir):
+                    final_status = "failed"
+                    final_error = "keine verwertbaren Cues erkannt"
+            db.update_job(int(job_id), final_status, result=result, error=final_error)
             updated = db.get_job_by_id(int(job_id))
     except (sqlite3.Error, OSError, TypeError, ValueError):
         return False
-    return updated is not None and _job_value(updated.status) == status
+    return updated is not None and _job_value(updated.status) == final_status
