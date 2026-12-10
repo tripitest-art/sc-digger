@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 from pathlib import Path
 import stat
@@ -41,22 +42,31 @@ def plan_gain(
     Wirft nie.
     """
     try:
-        if lufs is None:
+        if lufs is None or isinstance(lufs, bool):
             return 0.0
-        gain = float(target_lufs) - float(lufs)
+        lufs_f = float(lufs)
+        target_f = float(target_lufs)
+        tol_f = float(tolerance_lu)
+        if not (math.isfinite(lufs_f) and math.isfinite(target_f) and math.isfinite(tol_f)):
+            return 0.0
+        gain = target_f - lufs_f
         if gain < 0:
             effective = gain
         elif gain > 0:
-            if true_peak_dbfs is None:
+            if true_peak_dbfs is None or isinstance(true_peak_dbfs, bool):
                 return 0.0
-            headroom = float(max_true_peak_dbfs) - float(true_peak_dbfs)
+            tp_f = float(true_peak_dbfs)
+            max_tp_f = float(max_true_peak_dbfs)
+            if not (math.isfinite(tp_f) and math.isfinite(max_tp_f)):
+                return 0.0
+            headroom = max_tp_f - tp_f
             if headroom <= 0:
                 return 0.0
             effective = min(gain, headroom)
         else:
             return 0.0
 
-        if abs(effective) <= tolerance_lu:
+        if not math.isfinite(effective) or abs(effective) <= tol_f:
             return 0.0
 
         return round(effective, 2)
@@ -205,9 +215,9 @@ def _inspect_wav(src: BinaryIO, file_size: int) -> tuple[int, int, int, int] | N
 
     bytes_per_sample = wBitsPerSample // 8
     expected_align = nChannels * bytes_per_sample
-    if nBlockAlign != expected_align or nBlockAlign == 0:
+    if nBlockAlign != expected_align or nBlockAlign <= 0:
         return None
-    if data_size % nBlockAlign != 0:
+    if data_size <= 0 or data_size % nBlockAlign != 0:
         return None
 
     return data_pos, data_size, nBlockAlign, wBitsPerSample
@@ -255,7 +265,7 @@ def _inspect_aiff(src: BinaryIO, file_size: int) -> tuple[int, int, int, int] | 
         return None
 
     numChannels, _numSampleFrames, sampleSize = struct.unpack(">hIh", comm_payload[:8])
-    if sampleSize not in (16, 24, 32):
+    if numChannels <= 0 or sampleSize not in (16, 24, 32):
         return None
 
     src.seek(ssnd_pos)
@@ -266,12 +276,12 @@ def _inspect_aiff(src: BinaryIO, file_size: int) -> tuple[int, int, int, int] | 
     sample_start = ssnd_pos + 8 + offset
     sample_size = ssnd_size - 8 - offset
 
-    if sample_start + sample_size > ssnd_pos + ssnd_size or sample_size < 0:
+    if sample_start + sample_size > ssnd_pos + ssnd_size or sample_size <= 0:
         return None
 
     bytes_per_sample = sampleSize // 8
     block_align = numChannels * bytes_per_sample
-    if block_align == 0 or sample_size % block_align != 0:
+    if block_align <= 0 or sample_size % block_align != 0:
         return None
 
     return sample_start, sample_size, block_align, sampleSize
@@ -394,7 +404,9 @@ def apply_gain(path: Path, gain_db: float) -> bool:
       log.warning (mit „Normalisierung“ im Text), Temp-Datei entfernen, Original unverändert,
       False. Wirft nie.
     """
-    if gain_db == 0.0:
+    if isinstance(gain_db, bool) or not isinstance(gain_db, (int, float)):
+        return False
+    if not math.isfinite(gain_db) or gain_db == 0.0:
         return False
     if not isinstance(path, Path):
         path = Path(path)
@@ -509,8 +521,10 @@ def normalize_inbox_file(path: Path, report: dict | None, cfg: Config) -> float:
         if not isinstance(loudness_cfg, dict) or not loudness_cfg.get("normalize_inbox", False):
             return 0.0
 
-        target_lufs = float(loudness_cfg.get("target_lufs", -8.5))
-        max_true_peak_dbfs = float(loudness_cfg.get("max_true_peak_dbfs", -0.5))
+        raw_target = loudness_cfg.get("target_lufs")
+        raw_max_tp = loudness_cfg.get("max_true_peak_dbfs")
+        target_lufs = float(-8.5 if raw_target is None else raw_target)
+        max_true_peak_dbfs = float(-0.5 if raw_max_tp is None else raw_max_tp)
 
         gain = plan_gain(
             report.get("integrated_lufs"),
@@ -525,9 +539,9 @@ def normalize_inbox_file(path: Path, report: dict | None, cfg: Config) -> float:
             return 0.0
 
         if report.get("integrated_lufs") is not None:
-            report["integrated_lufs"] = round(report["integrated_lufs"] + gain, 2)
+            report["integrated_lufs"] = round(float(report["integrated_lufs"]) + gain, 2)
         if report.get("true_peak_dbfs") is not None:
-            report["true_peak_dbfs"] = round(report["true_peak_dbfs"] + gain, 2)
+            report["true_peak_dbfs"] = round(float(report["true_peak_dbfs"]) + gain, 2)
         report["gain_applied_db"] = gain
         return gain
     except Exception as e:

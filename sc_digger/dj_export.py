@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import csv
 import logging
+import re
 import statistics
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -392,12 +393,17 @@ def order_harmonic(entries: list[Entry], *, start: Entry | None = None,
     return Playlist(seq, transitions, len(segments))
 
 
+def _m3u8_safe_line(value: object) -> str:
+    """Entfernt Zeilenumbrüche, damit Metadaten keine M3U-Direktiven einschleusen."""
+    return re.sub(r"[\r\n]+", " ", str(value or "")).strip()
+
+
 # ------------------------------------------------------------------ Ausgabe
 def _write_m3u8(pl: Playlist, out: Path, *, title: str | None = None,
                 absolute: bool = False, mark_segments: bool = True) -> Path:
     lines = ["#EXTM3U"]
     if title:
-        lines.append(f"#PLAYLIST:{title}")
+        lines.append(f"#PLAYLIST:{_m3u8_safe_line(title)}")
     current_seg = None
     for e in pl.entries:
         seg = next((t["segment"] for t in pl.transitions
@@ -408,8 +414,8 @@ def _write_m3u8(pl: Playlist, out: Path, *, title: str | None = None,
         secs = int(e.duration_s) if e.duration_s else -1
         info = f"{e.artist} - {e.title}" if e.artist else e.title
         tag = f"{e.camelot or '--'} · {e.bpm:.0f} BPM" if e.bpm else f"{e.camelot or '--'} · -- BPM"
-        lines.append(f"#EXTINF:{secs},{info} [{tag}]")
-        lines.append(str(e.path if absolute else e.path.name))
+        lines.append(f"#EXTINF:{secs},{_m3u8_safe_line(info)} [{_m3u8_safe_line(tag)}]")
+        lines.append(_m3u8_safe_line(e.path if absolute else e.path.name))
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out
 

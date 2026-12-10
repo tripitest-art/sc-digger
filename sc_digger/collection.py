@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 import sqlite3
 import unicodedata
@@ -27,11 +28,49 @@ STOP = {
 # Klammer-Inhalt enthält oft den Remixer -> separat behalten
 PAREN = re.compile(r"[\(\[]([^\)\]]+)[\)\]]")
 
+# Führendes SoundCloud-ID-Präfix eigener Inbox-Dateien ("[123456789] Artist - Title").
+# Ohne Entfernen hält der Klammer-Matcher die ID für einen Remixer und übersieht Duplikate.
+_SC_PREFIX_RE = re.compile(r"^\s*\[\d+\]\s+(?=\S)")
+# Reine BPM-Angaben in Klammern ("(160 BPM)", "[158BPM]") sind kein Remixer.
+_BPM_PAREN_RE = re.compile(r"^\s*\d{2,3}(?:[.,]\d+)?\s*bpm\s*$", re.I)
+# Feature-Klammern ("(feat. Lena)", "(ft. X)") sind Gastkünstler, kein Remixer.
+_FEAT_PAREN_RE = re.compile(r"^\s*(?:feat\.?|ft\.?)\b", re.I)
+# Ungeklammerte Remix-Endungen ("Artist - Track - VRTGO Remix").
+_UNPAREN_REMIX_RE = re.compile(
+    r"(?:\s[-–—|]\s)([^\-–—|\(\[\)\]]+?)\s+(?:remix|edit|rework|bootleg|flip)\s*$",
+    re.I,
+)
+# Generische Rollen-Präfixe, die allein zwei verschiedene Remixer nicht gleich machen dürfen.
+_REMIX_GENERIC: frozenset[str] = frozenset({"dj", "mc"})
+
 # Klammer-Inhalte, die nur Werbung sind ("(EXCLU)", "[Premiere]", "(Out Now)"): kein Remixer.
 # Ohne diese Liste zählt z. B. "exclu" als Remixer, und der Treffer scheitert am Dateinamen.
 REMIX_NOISE: frozenset[str] = frozenset(
     {"final", "exclu", "exclusive", "premiere", "release", "preview", "snippet", "out", "now"}
 )
+
+
+def _strip_sc_prefix(s: str) -> str:
+    return _SC_PREFIX_RE.sub("", s)
+
+
+def _paren_groups(title: str) -> list[str]:
+    """Top-Level-Inhalte aus runden/eckigen Klammern; unterstützt Verschachtelung."""
+    groups: list[str] = []
+    stack: list[str] = []
+    start = -1
+    pairs = {"(": ")", "[": "]"}
+    for i, ch in enumerate(title):
+        if ch in pairs:
+            if not stack:
+                start = i + 1
+            stack.append(pairs[ch])
+        elif stack and ch == stack[-1]:
+            stack.pop()
+            if not stack and start >= 0:
+                groups.append(title[start:i])
+                start = -1
+    return groups
 
 # Sonderzeichen, die NFKD nicht in ASCII zerlegt (ø, ł, đ, æ, œ) oder die als Lautfolge
 # gelesen werden müssen (ä -> ae statt a). Reihenfolge: NFC, diese Tabelle, dann NFKD.
@@ -57,7 +96,7 @@ def normalize(s: str, *, fallback: bool = True) -> list[str]:
     zurück. ``remixer_tokens`` ruft mit ``fallback=False`` auf, damit "(Original Mix)" nicht
     selbst zum Remixer-Namen wird.
     """
-    s = _fold_unicode(s).replace("&", " and ")
+    s = _fold_unicode(_strip_sc_prefix(s)).replace("&", " and ")
     s = re.sub(r"['’`]", "", s)
     s = re.sub(r"[^a-z0-9]+", " ", s)
     words = s.split()
@@ -69,15 +108,25 @@ def remixer_tokens(title: str) -> set[str]:
     """Wörter aus Klammern, z. B. '(VRTGØ Edit)' -> {'vrtgo'}. Unterscheidet Edits.
 
     Klammerinhalte, die nur aus Werbe-Zusätzen bestehen (``REMIX_NOISE``, z. B. "(EXCLU)"
-    oder "[Premiere]"), sind kein Remixer und werden übersprungen. Enthält ein Inhalt
-    mindestens ein anderes Wort ("(Final Round Edit)"), zählt er wie bisher ganz.
+    oder "[Premiere]"), BPM-Angaben ("(160 BPM)") oder Feature-Nennungen ("(feat. Lena)")
+    sind kein Remixer und werden übersprungen. Enthält ein Inhalt mindestens ein anderes
+    Wort ("(Final Round Edit)"), zählt er wie bisher ganz. Auch ungeklammerte Suffixe wie
+    "Track - VRTGO Remix" werden erkannt.
     """
+    cleaned = _strip_sc_prefix(title)
     toks: set[str] = set()
-    for inner in PAREN.findall(title):
+    for inner in _paren_groups(cleaned):
+        if _BPM_PAREN_RE.match(inner) or _FEAT_PAREN_RE.match(inner):
+            continue
         words = normalize(inner, fallback=False)
         if not words or all(w in REMIX_NOISE for w in words):
             continue
         toks |= set(words)
+    m = _UNPAREN_REMIX_RE.search(cleaned)
+    if m:
+        words = normalize(m.group(1), fallback=False)
+        if words and not all(w in REMIX_NOISE for w in words):
+            toks |= set(words)
     return toks
 
 
@@ -123,8 +172,13 @@ def names_match(a: NameKey, b: NameKey) -> bool:
     """
     if not is_match(set(a.tokens), set(b.tokens)):
         return False
-    if a.remix and b.remix and not (a.remix & b.remix):
-        return False
+    if a.remix and b.remix:
+        # Zwei verschiedene Remixer dürfen nicht über generische Wörter ("dj", "hard") matchen:
+        # eine Menge muss (ohne generische Rollen-Präfixe) in der anderen enthalten sein.
+        ra = a.remix - _REMIX_GENERIC or a.remix
+        rb = b.remix - _REMIX_GENERIC or b.remix
+        if not (ra <= rb or rb <= ra):
+            return False
     if a.remix and not b.remix and not (a.remix & b.tokens):
         return False
     if b.remix and not a.remix and not (b.remix & a.tokens):
@@ -195,7 +249,7 @@ def probe_duration(path: Path) -> float | None:
         duration = float(info.get("format", {}).get("duration"))
     except Exception:
         return None
-    return duration if duration > 0 else None
+    return duration if math.isfinite(duration) and duration > 0 else None
 
 
 class Collection:
@@ -269,7 +323,7 @@ class Collection:
         if override == "already_in_collection":
             log.debug("Matcher-Korrektur: %s gilt als vorhanden", t.id)
             return MANUAL_DUPLICATE_LABEL
-        track_seconds = t.duration_ms / 1000 if t.duration_ms > 0 else None
+        track_seconds = t.duration_ms / 1000 if (t.duration_ms or 0) > 0 else None
         for label in self.index.find_all(name_key(t.artist, t.title)):
             if track_seconds is not None and self.duration_fn is not None:
                 seconds = self._duration(label)

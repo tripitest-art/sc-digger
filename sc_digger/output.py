@@ -587,8 +587,13 @@ def _fmt_track(t: Track, *, detail_url: str | None = None) -> str:
         felder.append(t.key_camelot)
     if t.quality_report:
         q = t.quality_report
-        mark = "✅" if q["ok"] else "⚠️"
-        felder.append(f"{mark} {q['ext'].upper()} {q['bitrate_kbps']}")
+        ext = q.get("ext")
+        bitrate = q.get("bitrate_kbps")
+        if ext or bitrate is not None:
+            mark = "✅" if q.get("ok") else "⚠️"
+            ext_s = str(ext).upper() if ext else "?"
+            br_s = str(bitrate) if bitrate is not None else "?"
+            felder.append(f"{mark} {ext_s} {br_s}")
     if t.set_minutes:
         felder.append(f"🎛️ Set, {t.set_minutes} min")
     if t.reference_hit:
@@ -602,8 +607,11 @@ def _fmt_track(t: Track, *, detail_url: str | None = None) -> str:
         hinweise.append(f"🔍 via #{_esc(t.exploration_tag)}")
     if t.quality_report and t.quality_report.get("clipped"):
         q = t.quality_report
-        hinweise.append(f"🧱 Brickwall/Clipping (LRA: {q.get('loudness_range_lu')} LU, "
-                        f"Peak: {q.get('true_peak_dbfs')} dBFS)")
+        lra_val = q.get("loudness_range_lu")
+        tp_val = q.get("true_peak_dbfs")
+        lra_s = f"{lra_val} LU" if lra_val is not None else "–"
+        tp_s = f"{tp_val} dBFS" if tp_val is not None else "–"
+        hinweise.append(f"🧱 Brickwall/Clipping (LRA: {lra_s}, Peak: {tp_s})")
     elif t.download_kind == DownloadKind.NATIVE:
         hinweise.append(f'⬇️ <a href="{html.escape(t.url)}">Original manuell laden</a>')
     if t.download_link and t.download_kind not in (DownloadKind.NATIVE, DownloadKind.NONE):
@@ -821,15 +829,21 @@ def _now_str() -> str:
     return f"{d.day}.{d.month}.{d.year}, {d:%H:%M:%S}"
 
 
+def _single_line(text: str | None) -> str:
+    """Ersetzt Zeilenumbrüche durch Leerzeichen, damit zeilenbasierte Exporte intakt bleiben."""
+    return re.sub(r"[\r\n]+", " ", text or "").strip()
+
+
 def _fmt_track_txt(t: Track) -> str:
     """Ein Feld pro Track im Format [Genre]  |  Artist - Titel  |  URL (kompatibel zu Extension-Exports)."""
-    tag = t.genre.strip() if t.genre and t.genre.strip() else "Unknown Genre"
+    genre = _single_line(t.genre)
+    tag = genre if genre else "Unknown Genre"
     if t.reference_hit:
         tag = f"REF: {tag}"
     if t.quality_report and t.quality_report.get("clipped"):
         tag = f"CLIPPED: {tag}"
     link = t.download_link if (t.download_link and t.download_kind not in (DownloadKind.NATIVE, DownloadKind.NONE)) else t.url
-    return f"[{tag}]  |  {t.artist} - {t.title}  |  {link}"
+    return f"[{tag}]  |  {_single_line(t.artist)} - {_single_line(t.title)}  |  {_single_line(link)}"
 
 
 def build_export_txt(tracks: list[Track], folder_name: str = "sc-digger") -> str:
@@ -889,6 +903,43 @@ def send_telegram_document(cfg: Config, filename: str, content: str, chat_id: st
     log.info("Export-Anhang gesendet: %s (%d Bytes, message_id=%s)", filename, len(daten), message_id)
 
 
+_HTML_TAG_RE = re.compile(r"<(/?)([a-zA-Z]+)(?:\s[^>]*)?>")
+_DANGLING_ENTITY_RE = re.compile(r"&[a-zA-Z0-9#]*$")
+
+
+def _truncate_telegram_html(text: str, limit: int = 1024) -> str:
+    """Kürzt Telegram-HTML auf höchstens limit Zeichen, ohne Tags oder Entities aufzubrechen."""
+    if len(text) <= limit:
+        return text
+
+    def _safe_prefix(raw: str, max_len: int) -> tuple[str, str]:
+        cut = raw[:max_len]
+        # Abgeschnittenes '<...' am Ende entfernen
+        last_lt = cut.rfind("<")
+        if last_lt > cut.rfind(">"):
+            cut = cut[:last_lt]
+        # Abgeschnittene HTML-Entity '&...' am Ende entfernen
+        cut = _DANGLING_ENTITY_RE.sub("", cut)
+        stack: list[str] = []
+        for m in _HTML_TAG_RE.finditer(cut):
+            is_close, name = bool(m.group(1)), m.group(2).lower()
+            if is_close:
+                if stack and stack[-1] == name:
+                    stack.pop()
+            else:
+                stack.append(name)
+        closing = "".join(f"</{tag}>" for tag in reversed(stack))
+        return cut, closing
+
+    max_len = limit
+    for _ in range(4):
+        cut, closing = _safe_prefix(text, max_len)
+        if len(cut) + len(closing) <= limit:
+            return cut + closing
+        max_len = max(0, limit - len(closing))
+    return re.sub(r"<[^>]+>", "", text)[:limit]
+
+
 def send_telegram_photo(
     cfg: Config,
     photo_bytes: bytes | None,
@@ -909,7 +960,7 @@ def send_telegram_photo(
         log.warning("TELEGRAM_BOT_TOKEN/CHAT_ID fehlen – Statistik-Foto wird nicht verschickt")
         return
     if photo_bytes:
-        short = caption[:1024] if caption and len(caption) > 1024 else caption
+        short = _truncate_telegram_html(caption, 1024) if caption and len(caption) > 1024 else caption
         try:
             telegram_call(token, "sendPhoto", timeout=30,
                           data={"chat_id": chat, "caption": short, "parse_mode": "HTML"},
