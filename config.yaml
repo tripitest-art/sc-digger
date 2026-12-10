@@ -340,6 +340,16 @@ rekordbox:
   # Dateinamen-Fallback beim Rekordbox-Import (Standard: true).
   # Bei gleichnamigen Dateien besteht das Risiko falscher Zuordnungen; false verlangt exakte Pfad-Treffer.
   import_match_by_name: true
+  # Bestehende XML vor dem atomaren Überschreiben als <xml_path>.bak sichern
+  xml_backup: true
+  # Schutz gegen versehentliches Überschreiben einer befüllten XML durch einen leeren Export (z. B. ungemountete Inbox)
+  xml_guard_empty_overwrite: true
+  # Deterministische TrackIDs (sc_id oder stabiler Location-Hash) statt 1, 2, 3, ...
+  stable_track_ids: false
+  # Bestehende Fremd-Playlists und deren Tracks außerhalb von sc-digger beim Export erhalten
+  merge_existing_xml: false
+  # Fehlende Cue-/LUFS-Felder beim XML-Export rein lesend aus der TrackDB ergänzen
+  enrich_from_db: true
 
 digest:
   kaufliste_max_items: 30   # Maximale Einträge in der wöchentlichen Kaufliste

@@ -27,6 +27,7 @@ DROP_TAG = "SCDIGGER_DROP"
 DROP2_TAG = "SCDIGGER_DROP2"
 BREAKDOWN_TAG = "SCDIGGER_BREAKDOWN"
 BREAKDOWN_KIND_TAG = "SCDIGGER_BREAKDOWN_KIND"
+OUTRO_TAG = "SCDIGGER_OUTRO"
 
 _ID3_EXTS = (".mp3", ".wav", ".aif", ".aiff")
 
@@ -292,6 +293,28 @@ def read_drop2_tag(path: Path) -> float | None:
     return _parse_seconds(_read_string_tag(Path(path), DROP2_TAG))
 
 
+def write_outro_tag(path: Path, seconds: float) -> bool:
+    """Schreibt seconds als f"{seconds:.3f}" in den Tag OUTRO_TAG, ersetzt einen vorhandenen Wert
+    (kein Doppel). True bei Erfolg. False (kein Fehler) bei nicht existierender Datei,
+    unbekanntem Format, seconds < 0, NaN oder inf und bei jedem Schreibfehler. Wirft nie.
+    """
+    path = Path(path)
+    if not path.is_file():
+        log.warning("Datei existiert nicht für Outro-Tag: %s", path)
+        return False
+    if not _valid_seconds(seconds):
+        log.warning("Ungültiger Outro-Wert für %s: %r", path, seconds)
+        return False
+    return _write_string_tag(path, OUTRO_TAG, f"{float(seconds):.3f}")
+
+
+def read_outro_tag(path: Path) -> float | None:
+    """Liest OUTRO_TAG als Sekunden. None, wenn er fehlt oder kein endlicher Wert >= 0 ist.
+    Wirft nie.
+    """
+    return _parse_seconds(_read_string_tag(Path(path), OUTRO_TAG))
+
+
 def write_breakdown_tag(path: Path, seconds: float, kind: str | None = None) -> bool:
     """Schreibt SCDIGGER_BREAKDOWN (seconds als f"{seconds:.3f}") und, wenn kind nicht None ist,
     SCDIGGER_BREAKDOWN_KIND ("silence" oder "groove"). True, wenn der Sekunden-Tag und ein
@@ -319,6 +342,7 @@ def write_cue_tags(
     drop2_s: float | None = None,
     breakdown_s: float | None = None,
     breakdown_kind: str | None = None,
+    outro_s: float | None = None,
 ) -> bool:
     """Schreibt alle übergebenen Cue-Tags in einem einzigen Schreibvorgang.
 
@@ -347,6 +371,7 @@ def write_cue_tags(
     _add_sec(DROP2_TAG, "Drop2", drop2_s)
     if _add_sec(BREAKDOWN_TAG, "Breakdown", breakdown_s) and breakdown_kind is not None:
         batch[BREAKDOWN_KIND_TAG] = str(breakdown_kind)
+    _add_sec(OUTRO_TAG, "Outro", outro_s)
 
     if not batch:
         return False
@@ -424,6 +449,7 @@ def _write_inbox_cues(path: Path, result: dict[str, Any], inbox_dir: Path | str 
         drop2_s=result.get("drop2_s"),
         breakdown_s=result.get("breakdown_s"),
         breakdown_kind=result.get("breakdown_kind"),
+        outro_s=result.get("outro_s"),
     )
 
 
