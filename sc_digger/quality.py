@@ -285,8 +285,13 @@ def _decode_window(path: Path, seconds: int, offset: int | None) -> np.ndarray:
     return np.frombuffer(raw[:usable], dtype=np.float32)
 
 
-def _window_cutoff_hz(audio: np.ndarray) -> float:
-    """Obere Frequenzgrenze eines dekodierten Ausschnitts; 0.0 bei Stille/nicht messbar."""
+def _window_cutoff_hz(audio: np.ndarray, *, min_consecutive_bins: int = 4) -> float:
+    """Obere Frequenzgrenze eines dekodierten Ausschnitts; 0.0 bei Stille/nicht messbar.
+
+    ``min_consecutive_bins`` verlangt so viele aufeinanderfolgende FFT-Bins über der
+    Schwelle, damit einzelne schmale Stör-Spikes (z. B. bei 20,5 kHz) das Gate nicht
+    aushebeln.
+    """
     n_fft = 4096
     if audio.size < n_fft or not np.all(np.isfinite(audio)):
         return 0.0
@@ -305,8 +310,21 @@ def _window_cutoff_hz(audio: np.ndarray) -> float:
     # Referenzpegel: Median im Musikband 1-8 kHz. Cutoff = letzte Frequenz,
     # die noch innerhalb von 60 dB unter dieser Referenz liegt.
     ref = np.median(spec[(freqs > 1000) & (freqs < 8000)])
-    active = np.where(spec > ref - 60)[0]
-    return float(freqs[active[-1]]) if active.size else 0.0
+    above = spec > ref - 60
+    if min_consecutive_bins <= 1:
+        active = np.where(above)[0]
+        return float(freqs[active[-1]]) if active.size else 0.0
+    if above.size < min_consecutive_bins:
+        return 0.0
+    runs = np.convolve(
+        above.astype(np.int8),
+        np.ones(min_consecutive_bins, dtype=np.int8),
+        mode="valid",
+    )
+    hits = np.where(runs == min_consecutive_bins)[0]
+    if not hits.size:
+        return 0.0
+    return float(freqs[hits[-1] + min_consecutive_bins - 1])
 
 
 def spectral_cutoff_hz(
@@ -314,6 +332,7 @@ def spectral_cutoff_hz(
     seconds: int = 30,
     offset: int = 60,
     offsets: tuple[int, ...] | list[int] | None = None,
+    min_consecutive_bins: int = 4,
 ) -> float:
     """Schätzt die obere Frequenzgrenze des Materials.
 
@@ -338,13 +357,39 @@ def spectral_cutoff_hz(
     for off in windows:
         audio = _decode_window(path, seconds, off)
         if audio.size >= min_window:
-            cutoffs.append(_window_cutoff_hz(audio))
+            cutoffs.append(_window_cutoff_hz(audio, min_consecutive_bins=min_consecutive_bins))
     if not cutoffs:
         # Track kürzer als alle Offsets -> vom Anfang versuchen
         audio = _decode_window(path, seconds, None)
         if audio.size >= min_start:
-            cutoffs.append(_window_cutoff_hz(audio))
+            cutoffs.append(_window_cutoff_hz(audio, min_consecutive_bins=min_consecutive_bins))
     return max(cutoffs, default=0.0)
+
+
+def verify_audio_integrity(path: Path, *, timeout: int = 120) -> tuple[bool, str]:
+    """Prüft den Audiostream per ffmpeg auf Dekodier- und Containerfehler.
+
+    Wirft nie: bei Fehlern oder fehlendem ffmpeg wird ``(False, err_summary)`` geliefert.
+    """
+    try:
+        r = _run([
+            "ffmpeg", "-v", "error", "-xerror",
+            "-err_detect", "+crccheck+bitstream+buffer+explode",
+            *LOCAL_ONLY, "-i", _local_path(path), "-f", "null", "-",
+        ], timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        log.warning("Stream-Integritätsprüfung fehlgeschlagen für %s: %s", Path(path).name, exc)
+        return False, f"Timeout: {exc}"[:200]
+    except (FileNotFoundError, OSError) as exc:
+        log.warning("Stream-Integritätsprüfung fehlgeschlagen für %s: %s", Path(path).name, exc)
+        return False, str(exc)[:200]
+    if r.returncode == 0:
+        return True, ""
+    stderr = (r.stderr or b"").decode(errors="replace")
+    summary = " ".join(stderr.split())[:200]
+    if not summary:
+        summary = f"ffmpeg Exit-Code {r.returncode}"
+    return False, summary
 
 
 def _cutoff_offsets(duration_s: float, seconds: int = 30) -> tuple[int, ...] | None:
@@ -481,6 +526,7 @@ def check_file(path: Path, cfg: Config) -> dict:
     is_lossless = ext_lossless and codec_lossless
     is_mp3 = codec == "mp3"
     is_vbr = is_mp3 and is_vbr_mp3(path)
+    report["is_vbr"] = is_vbr
 
     if ext_lossless and not codec_lossless:
         # Endung verspricht Lossless, im Container steckt aber Lossy (z. B. AAC/MP3 in .wav)
@@ -498,7 +544,17 @@ def check_file(path: Path, cfg: Config) -> dict:
             report["reason"] = f"Codec {codec} nicht akzeptiert (z. B. AAC/Opus-Rip)"
         return report
 
-    cutoff = spectral_cutoff_hz(path, offsets=_cutoff_offsets(duration))
+    min_sr = int(q.get("min_sample_rate_hz", 44100) or 0)
+    if min_sr > 0 and 0 < sample_rate < min_sr:
+        report["reason"] = f"Samplerate zu niedrig ({sample_rate} Hz, Minimum {min_sr} Hz)"
+        return report
+
+    min_bins = int(q.get("cutoff_consecutive_bins", 4) or 1)
+    cutoff = spectral_cutoff_hz(
+        path,
+        offsets=_cutoff_offsets(duration),
+        min_consecutive_bins=min_bins,
+    )
     report["cutoff_hz"] = round(cutoff)
     if cutoff <= 0.0:
         # Stille, ultrakurzer Ausschnitt oder nicht messbar: ohne Messung keine Freigabe.
@@ -519,6 +575,23 @@ def check_file(path: Path, cfg: Config) -> dict:
             f"(vermutlich hochkonvertierte Lossy-Quelle)"
         )
         return report
+
+    min_vbr_kbps = int(q.get("min_vbr_avg_bitrate_kbps", 140) or 0)
+    if is_vbr and min_vbr_kbps > 0 and 0 < bitrate < min_vbr_kbps:
+        report["reason"] = f"VBR-MP3 mit nur {bitrate} kbps (Minimum {min_vbr_kbps} kbps)"
+        return report
+
+    if q.get("verify_stream_integrity", True):
+        intact, detail = verify_audio_integrity(path)
+        if not intact:
+            if detail.startswith("Timeout:"):
+                # Zeitüberschreitung beweist keine kaputte Datei (z. B. langer Track unter Last).
+                log.warning("Stream-Integritätsprüfung für %s wegen Timeout übersprungen", path.name)
+            else:
+                report["ok"] = False
+                report["corrupt"] = True
+                report["reason"] = f"Beschädigte Audiodatei ({detail})"
+                return report
 
     report["ok"] = True
     report["reason"] = "echte Qualität"

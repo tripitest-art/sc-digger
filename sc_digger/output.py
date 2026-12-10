@@ -345,6 +345,14 @@ def _free_inbox_target(inbox: Path, name: str) -> Path:
     return target
 
 
+def _move_to_quarantine(path: Path, target_dir: Path) -> Path:
+    """Verschiebt ``path`` kollisionsfrei in einen Quarantäne-Ordner (nie überschreiben)."""
+    target_dir.mkdir(parents=True, exist_ok=True)
+    dest = _free_inbox_target(target_dir, path.name)
+    shutil.move(str(path), str(dest))
+    return dest
+
+
 def download_native(t: Track, inbox: Path, auth_token: str | None = None) -> Path | None:
     """Lädt die vom Uploader freigegebene Original-Datei über scdl.
 
@@ -428,12 +436,7 @@ def reject_if_duplicate(t: Track, path: Path, inbox: Path, cfg: Config) -> Path 
             t.fingerprint = encode_fingerprint(fp.values)
             t.fingerprint_duration = fp.duration
             return path
-        target = inbox / "_rejected" / "duplicate"
-        target.mkdir(parents=True, exist_ok=True)
-        dest = target / path.name
-        if dest.exists():
-            dest.unlink()
-        shutil.move(str(path), str(dest))
+        _move_to_quarantine(path, inbox / "_rejected" / "duplicate")
         t.duplicate_of = rec.path
         return None
     except Exception as e:
@@ -441,13 +444,24 @@ def reject_if_duplicate(t: Track, path: Path, inbox: Path, cfg: Config) -> Path 
         return path
 
 
+def _is_in_intake_dir(path: Path, cfg: Config) -> bool:
+    intake_raw = (cfg.raw.get("download") or {}).get("intake_dir")
+    if not intake_raw:
+        return False
+    try:
+        return path.resolve().is_relative_to(Path(intake_raw).resolve())
+    except OSError:
+        return False
+
+
 def finalize_quality(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
     """Prüft eine geladene Datei und räumt sie ggf. weg. Von main.py und bot.py geteilt.
 
-    Drei getrennte Ablehnungsgründe, drei Ordner: _rejected/ für Fake-Bitrate (Codec/Spektrum
+    Vier getrennte Ablehnungsgründe, vier Ordner: _rejected/ für Fake-Bitrate (Codec/Spektrum
     stimmt nicht), _rejected/unmeasurable/ für Dateien, deren Spektrum sich nicht messen ließ
-    (Stille, zu kurz: kein Urteil möglich, also weder echt noch Fake) und _rejected/clipped/
-    für Brickwall-Mastering (Datei ist technisch echt, aber vom Pegel her unbrauchbar).
+    (Stille, zu kurz: kein Urteil möglich, also weder echt noch Fake), _rejected/corrupt/
+    für beschädigte Audiodateien und _rejected/clipped/ für Brickwall-Mastering (Datei ist
+    technisch echt, aber vom Pegel her unbrauchbar).
 
     Gibt den Pfad zurück, wenn die Datei in der Inbox bleibt, sonst None.
     """
@@ -458,10 +472,18 @@ def finalize_quality(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | N
         t.notes.append(f"Qualitätsprüfung fehlgeschlagen: {e}")
         if "Qualitätsprüfung" not in t.problems:
             t.problems.append("Qualitätsprüfung")
+        if not _is_in_intake_dir(path, cfg) and path.exists():
+            try:
+                _move_to_quarantine(path, inbox / "_rejected" / "corrupt")
+            except OSError as move_err:
+                log.warning("Defekte Datei %s konnte nicht nach _rejected/corrupt verschoben werden: %s",
+                            path.name, move_err)
         return None
     if not t.quality_report["ok"]:
         target = inbox / "_rejected"
-        if t.quality_report.get("unmeasurable"):
+        if t.quality_report.get("corrupt"):
+            target = target / "corrupt"
+        elif t.quality_report.get("unmeasurable"):
             target = target / "unmeasurable"
     elif t.quality_report.get("clipped"):
         target = inbox / "_rejected" / "clipped"
@@ -489,8 +511,7 @@ def finalize_quality(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | N
             if can_normalize:
                 normalize_inbox_file(res, t.quality_report, cfg)
         return res
-    target.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(path), str(target / path.name))
+    _move_to_quarantine(path, target)
     return None
 
 
