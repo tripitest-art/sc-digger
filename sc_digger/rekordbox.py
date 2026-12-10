@@ -102,6 +102,34 @@ class InboxTrack:
 
 _SCID_RE = re.compile(r"^\[(\d+)\]")
 _SCID_SUFFIX_RE = re.compile(r"_\d+$")
+# XML 1.0 verbietet Steuerzeichen außer TAB (\x09), LF (\x0a) und CR (\x0d).
+# ET.tostring schreibt sie trotzdem roh/als Entity, woraufhin Rekordbox und ET.fromstring abbrechen.
+_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]")
+
+
+def _xml_safe(value: object) -> str:
+    """Entfernt XML-1.0-illegale Steuerzeichen aus einem Attributwert."""
+    return _XML_ILLEGAL_RE.sub("", str(value or ""))
+
+
+def _finite_nonneg(value: float | None) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) and v >= 0 else None
+
+
+def _finite_pos(value: float | None) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) and v > 0 else None
 
 
 def soundcloud_id_from_name(name: str) -> str | None:
@@ -200,7 +228,7 @@ def _parse_bpm(raw: Any) -> float | None:
         return None
     try:
         val = float(str(raw).strip().replace(",", "."))
-        return val if val > 0 else None
+        return val if math.isfinite(val) and val > 0 else None
     except (ValueError, TypeError):
         return None
 
@@ -253,7 +281,13 @@ def _read_track(path: Path) -> InboxTrack:
             )
             return _apply_extra_tags(track, cues.read_string_tags(path, _INBOX_EXTRA_TAGS))
 
-        duration_s = float(getattr(audio.info, "length", 0.0)) if audio.info else 0.0
+        raw_len = getattr(audio.info, "length", None) if audio.info else None
+        try:
+            duration_s = float(raw_len) if raw_len is not None else 0.0
+            if not math.isfinite(duration_s) or duration_s < 0:
+                duration_s = 0.0
+        except (TypeError, ValueError):
+            duration_s = 0.0
         ext = path.suffix.lower()
 
         title = ""
@@ -456,10 +490,8 @@ HOT_CUE_LAYOUT_STANDARD_8PAD = "standard_8pad"
 
 def _beat_s(track: InboxTrack) -> float | None:
     """Beatlänge in Sekunden aus bpm; None, wenn bpm fehlt oder <= 0 ist."""
-    if track.bpm is None:
-        return None
-    bpm = float(track.bpm)
-    if bpm <= 0:
+    bpm = _finite_pos(track.bpm)
+    if bpm is None:
         return None
     return 60.0 / bpm
 
@@ -485,25 +517,26 @@ def _legacy_hot_cues(
 ) -> list[tuple[float, str, str, tuple[str, str, str]]]:
     """Bisheriges Cue-Verhalten: Pad A First Kick, Pad B Drop, Pad C Drop 2, Pad D Breakdown.
     Bei phrase_align werden Drop und Breakdown wie bisher auf das Phrasengitter gezogen."""
-    first_kick = track.first_kick_s
-    drop_s = track.drop_s
-    breakdown_s = track.breakdown_s
-    if phrase_align and first_kick is not None and track.bpm is not None:
+    first_kick = _finite_nonneg(track.first_kick_s)
+    drop_s = _finite_nonneg(track.drop_s)
+    drop2_s = _finite_nonneg(track.drop2_s)
+    breakdown_s = _finite_nonneg(track.breakdown_s)
+    if phrase_align and first_kick is not None and _finite_pos(track.bpm) is not None:
         if drop_s is not None:
-            drop_s = _phrase_aligned(float(drop_s), track)
+            drop_s = _phrase_aligned(drop_s, track)
         if breakdown_s is not None:
-            breakdown_s = _phrase_aligned(float(breakdown_s), track)
+            breakdown_s = _phrase_aligned(breakdown_s, track)
 
     cues: list[tuple[float, str, str, tuple[str, str, str]]] = []
     if first_kick is not None:
-        cues.append((float(first_kick), "0", "First Kick", ("0", "255", "0")))
+        cues.append((first_kick, "0", "First Kick", ("0", "255", "0")))
     if drop_s is not None:
-        cues.append((float(drop_s), "1", "Drop", ("255", "165", "0")))
-    if track.drop2_s is not None:
+        cues.append((drop_s, "1", "Drop", ("255", "165", "0")))
+    if drop2_s is not None:
         # Zweiter Drop = Pad C (Num="2"); Rekordbox-Notlauftaste, rot markiert.
-        cues.append((float(track.drop2_s), "2", "Drop 2", ("255", "0", "0")))
+        cues.append((drop2_s, "2", "Drop 2", ("255", "0", "0")))
     if breakdown_s is not None:
-        cues.append((float(breakdown_s), "3", _break_name(track), ("255", "255", "0")))
+        cues.append((breakdown_s, "3", _break_name(track), ("255", "255", "0")))
     return cues
 
 
@@ -689,24 +722,27 @@ def build_xml(tracks: list[InboxTrack], path_map: dict[str, str], now: datetime 
 
     coll = ET.SubElement(root, "COLLECTION", {"Entries": str(len(mapped))})
     for track_id, t, loc in mapped:
+        safe_dur = _finite_nonneg(t.duration_s) or 0.0
+        safe_bpm = _finite_pos(t.bpm)
+        safe_lufs = t.lufs if (t.lufs is not None and math.isfinite(t.lufs)) else None
         attr = {
             "TrackID": track_id,
-            "Name": t.title,
-            "Artist": t.artist,
-            "Genre": t.genre,
+            "Name": _xml_safe(t.title),
+            "Artist": _xml_safe(t.artist),
+            "Genre": _xml_safe(t.genre),
             "Kind": KINDS.get(t.path.suffix.lower(), ""),
             "Size": str(t.size),
-            "TotalTime": str(int(round(t.duration_s))),
+            "TotalTime": str(int(round(safe_dur))),
             "DateAdded": t.added.strftime("%Y-%m-%d"),
-            "Comments": t.comment,
-            "Tonality": t.key,
-            "Location": loc,
+            "Comments": _xml_safe(t.comment),
+            "Tonality": _xml_safe(t.key),
+            "Location": _xml_safe(loc),
         }
-        if t.bpm is not None:
-            attr["AverageBpm"] = f"{t.bpm:.2f}"
+        if safe_bpm is not None:
+            attr["AverageBpm"] = f"{safe_bpm:.2f}"
         if style_colors or style_comments or matrix_colors or compact_style_comments:
             analysis = classify_track(
-                bpm=t.bpm,
+                bpm=safe_bpm,
                 title=t.title,
                 tags=[t.genre] if t.genre else None,
             )
@@ -719,46 +755,43 @@ def build_xml(tracks: list[InboxTrack], path_map: dict[str, str], now: datetime 
             if color != "None":
                 attr["Colour"] = color
             if compact_style_comments:
-                attr["Comments"] = format_compact_rekordbox_comment(
+                attr["Comments"] = _xml_safe(format_compact_rekordbox_comment(
                     analysis,
-                    bpm=t.bpm,
+                    bpm=safe_bpm,
                     key_camelot=t.key or None,
-                    drop1_s=t.drop_s,
-                    drop2_s=t.drop2_s,
-                    lufs=t.lufs,
-                )
+                    drop1_s=_finite_nonneg(t.drop_s),
+                    drop2_s=_finite_nonneg(t.drop2_s),
+                    lufs=safe_lufs,
+                ))
             elif style_comments:
-                attr["Comments"] = format_rekordbox_comment(
-                    analysis, bpm=t.bpm, key_camelot=t.key or None
+                comment_txt = format_rekordbox_comment(
+                    analysis, bpm=safe_bpm, key_camelot=t.key or None
                 )
                 if t.breakdown_kind:
                     kind = t.breakdown_kind.strip().lower()
                     kind_label = "Groove" if kind == "groove" else "Silence"
-                    attr["Comments"] = f"{attr['Comments']} · Break: {kind_label}"
+                    comment_txt = f"{comment_txt} · Break: {kind_label}"
+                attr["Comments"] = _xml_safe(comment_txt)
         track_node = ET.SubElement(coll, "TRACK", attr)
         # Beatgrid-Anker vor den Cue-Marken: Rekordbox verankert Takt 1/Beat 1 damit exakt
         # auf der Kick-Transient (bei 150+ BPM versetzt die Transienten-Erkennung das Raster).
-        if grid_anchor and t.first_kick_s is not None and t.bpm is not None:
-            kick_s = float(t.first_kick_s)
-            anchor_bpm = float(t.bpm)
-            if kick_s >= 0 and anchor_bpm > 0:
-                ET.SubElement(track_node, "TEMPO", {
-                    "Beginning": f"{kick_s:.3f}",
-                    "Bpm": f"{anchor_bpm:.2f}",
-                    "Metro": "4/4",
-                    "Battito": "1",
-                })
+        kick_s = _finite_nonneg(t.first_kick_s)
+        if grid_anchor and kick_s is not None and safe_bpm is not None:
+            ET.SubElement(track_node, "TEMPO", {
+                "Beginning": f"{kick_s:.3f}",
+                "Bpm": f"{safe_bpm:.2f}",
+                "Metro": "4/4",
+                "Battito": "1",
+            })
         # Ein Cue-Punkt je vorhandener Zeit: (Start, Hot-Cue-Pad, Name, Farbe).
-        drop_s = t.drop_s
-        breakdown_s = t.breakdown_s
-        drop2_s = t.drop2_s
-        if phrase_align_cues and t.first_kick_s is not None and t.bpm is not None:
-            kick = float(t.first_kick_s)
-            bpm = float(t.bpm)
+        drop_s = _finite_nonneg(t.drop_s)
+        breakdown_s = _finite_nonneg(t.breakdown_s)
+        drop2_s = _finite_nonneg(t.drop2_s)
+        if phrase_align_cues and kick_s is not None and safe_bpm is not None:
             if drop_s is not None:
-                drop_s = phrase.quantize_to_phrase(float(drop_s), kick, bpm)
+                drop_s = phrase.quantize_to_phrase(drop_s, kick_s, safe_bpm)
             if breakdown_s is not None:
-                breakdown_s = phrase.quantize_to_phrase(float(breakdown_s), kick, bpm)
+                breakdown_s = phrase.quantize_to_phrase(breakdown_s, kick_s, safe_bpm)
 
         # Die Cue-Punkte selbst erzeugt generate_hot_cues: "legacy" (Standard, rückwärts-
         # kompatibel) oder "standard_8pad" (festes Pad-Layout A–H).
@@ -767,44 +800,44 @@ def build_xml(tracks: list[InboxTrack], path_map: dict[str, str], now: datetime 
         # Chronologisch nach Start; bei gleichem Zeitstempel steht der Hot Cue vor dem Memory Cue.
         marks: list[tuple[float, int, str, str, tuple[str, str, str] | None]] = []
         for start_s, pad, name, color in cue_points:
+            if not math.isfinite(start_s) or start_s < 0:
+                continue
             if hot_cues:
                 marks.append((start_s, 0, name, pad, color))
             if memory_cues:
                 marks.append((start_s, 1, name, "-1", None))
 
         # Warn-Memory-Cues an Strukturbrüchen außerhalb des 16/32-Beat-Phrasengitters.
-        if phrase_warning and memory_cues and t.first_kick_s is not None and t.bpm is not None:
-            kick = float(t.first_kick_s)
-            bpm = float(t.bpm)
-            if bpm > 0 and kick >= 0:
-                for event_s in (drop_s, breakdown_s, drop2_s):
-                    if event_s is None:
-                        continue
-                    if phrase.is_off_phrase(float(event_s), kick, bpm):
-                        marks.append((float(event_s), 1, "⚠️ Off-Phrase", "-1",
-                                      ("255", "0", "0")))
+        if phrase_warning and memory_cues and kick_s is not None and safe_bpm is not None:
+            for event_s in (drop_s, breakdown_s, drop2_s):
+                if event_s is None:
+                    continue
+                if phrase.is_off_phrase(event_s, kick_s, safe_bpm):
+                    marks.append((event_s, 1, "⚠️ Off-Phrase", "-1",
+                                  ("255", "0", "0")))
 
         marks.sort(key=lambda m: (m[0], m[1]))
 
         for start_s, _is_memory, name, num, color in marks:
-            mark_attr = {"Name": name, "Type": "0", "Start": f"{start_s:.3f}", "Num": num}
+            mark_attr = {"Name": _xml_safe(name), "Type": "0", "Start": f"{start_s:.3f}", "Num": num}
             if color is not None:
                 mark_attr["Red"], mark_attr["Green"], mark_attr["Blue"] = color
             ET.SubElement(track_node, "POSITION_MARK", mark_attr)
 
         # Notbremse: aktiver Memory Loop am Track-Ende, an der 4-Beat-Taktgrenze ausgerichtet.
-        if active_loop and t.bpm is not None and t.duration_s:
-            loop_bpm = float(t.bpm)
+        if active_loop and safe_bpm is not None and safe_dur > 0:
             loop_beats = int(active_loop_beats)
-            duration_s = float(t.duration_s)
-            if loop_bpm > 0 and loop_beats > 0:
-                beat_s = 60.0 / loop_bpm
+            if loop_beats > 0:
+                beat_s = 60.0 / safe_bpm
                 loop_len = loop_beats * beat_s
-                if duration_s > loop_len:
-                    kick = float(t.first_kick_s) if t.first_kick_s is not None else 0.0
-                    raw_start = duration_s - loop_len
+                if safe_dur > loop_len:
+                    kick = kick_s if kick_s is not None else 0.0
+                    raw_start = safe_dur - loop_len
                     bar_index = math.floor((raw_start - kick) / (4.0 * beat_s))
                     start_s = kick + bar_index * 4.0 * beat_s
+                    if start_s < 0.0:
+                        # Bei kurzem Track / spätem First Kick nie negativen Zeitstempel schreiben.
+                        start_s = max(0.0, raw_start)
                     end_s = start_s + loop_len
                     ET.SubElement(track_node, "POSITION_MARK", {
                         "Name": "Active Loop",
@@ -1208,11 +1241,11 @@ def parse_rekordbox_xml(
     oder ohne TRACK-Einträge -> leere Liste. Liest nur, schreibt nie.
     """
     if isinstance(xml_content_or_path, Path):
-        content = xml_content_or_path.read_text(encoding="utf-8")
-    elif isinstance(xml_content_or_path, str) and not xml_content_or_path.lstrip().startswith("<"):
-        content = Path(xml_content_or_path).read_text(encoding="utf-8")
+        content = xml_content_or_path.read_text(encoding="utf-8-sig")
+    elif isinstance(xml_content_or_path, str) and not xml_content_or_path.lstrip("\ufeff \t\r\n").startswith("<"):
+        content = Path(xml_content_or_path).read_text(encoding="utf-8-sig")
     else:
-        content = str(xml_content_or_path)
+        content = str(xml_content_or_path).lstrip("\ufeff")
 
     root = ET.fromstring(content)
     collection = root.find("COLLECTION")

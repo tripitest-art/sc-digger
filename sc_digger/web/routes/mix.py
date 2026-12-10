@@ -1,7 +1,10 @@
 """Routen für den Harmonic Mix Finder und den Set-Builder (M3U8 & Rekordbox-XML)."""
 from __future__ import annotations
 
+import math
 import sqlite3
+import unicodedata
+from urllib.parse import quote
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from pathlib import Path
@@ -68,10 +71,11 @@ def render_set_xml(
     for pos, entry in enumerate(playlist.entries, 1):
         pos_str = str(pos)
         entry_path = Path(entry.path)
-        track_name = entry.title or entry_path.stem
-        artist = entry.artist or ""
-        total_time = str(int(round(entry.duration_s or 0)))
-        tonality = entry.camelot or ""
+        track_name = rekordbox._xml_safe(entry.title or entry_path.stem)
+        artist = rekordbox._xml_safe(entry.artist or "")
+        safe_dur = rekordbox._finite_nonneg(entry.duration_s) or 0.0
+        total_time = str(int(round(safe_dur)))
+        tonality = rekordbox._xml_safe(entry.camelot or "")
 
         loc: str | None = None
         if path_map:
@@ -79,7 +83,8 @@ def render_set_xml(
         if not loc:
             loc = rekordbox.laptop_location(entry_path, {"/": ""})
         if not loc:
-            loc = "file://localhost/" + entry_path.as_posix().lstrip("/")
+            rel = unicodedata.normalize("NFC", entry_path.as_posix().lstrip("/"))
+            loc = "file://localhost/" + quote(rel, safe="/:")
 
         attr = {
             "TrackID": pos_str,
@@ -87,10 +92,11 @@ def render_set_xml(
             "Artist": artist,
             "TotalTime": total_time,
             "Tonality": tonality,
-            "Location": loc,
+            "Location": rekordbox._xml_safe(loc),
         }
-        if entry.bpm is not None:
-            attr["AverageBpm"] = f"{entry.bpm:.2f}"
+        safe_bpm = rekordbox._finite_pos(entry.bpm)
+        if safe_bpm is not None:
+            attr["AverageBpm"] = f"{safe_bpm:.2f}"
 
         ET.SubElement(collection, "TRACK", attr)
 
@@ -104,7 +110,7 @@ def render_set_xml(
     playlist_node = ET.SubElement(
         folder_node,
         "NODE",
-        {"Type": "1", "Name": clean_name, "KeyType": "0", "Entries": n_entries},
+        {"Type": "1", "Name": rekordbox._xml_safe(clean_name), "KeyType": "0", "Entries": n_entries},
     )
     for pos in range(1, len(playlist.entries) + 1):
         ET.SubElement(playlist_node, "TRACK", {"Key": str(pos)})

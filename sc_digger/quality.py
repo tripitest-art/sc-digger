@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import stat
@@ -25,15 +26,35 @@ from .models import Config
 
 log = logging.getLogger(__name__)
 
-_LUFS_RE = re.compile(r"^\s*I:\s*(-?\d+\.?\d*)\s*LUFS", re.M)
-_PEAK_RE = re.compile(r"^\s*Peak:\s*(-?\d+\.?\d*)\s*dBFS", re.M)
-_LRA_RE = re.compile(r"^\s*LRA:\s*(-?\d+\.?\d*)\s*LU\b", re.M)
+_LUFS_RE = re.compile(r"^\s*I:\s*([+-]?\d+(?:\.\d+)?)\s*LUFS", re.M)
+_PEAK_RE = re.compile(r"^\s*Peak:\s*([+-]?\d+(?:\.\d+)?)\s*dBFS", re.M)
+_LRA_RE = re.compile(r"^\s*LRA:\s*([+-]?\d+(?:\.\d+)?)\s*LU\b", re.M)
 
 
 # Eingaben nur aus Datei oder Pipe: eine hochgeladene Datei, die ffmpeg am Inhalt als Playlist
 # (HLS, concat) erkennt, darf keine weiteren Ressourcen (http, tcp, andere Pfade per Protokoll) laden.
 # Muss vor jedem ``-i`` stehen (Eingabe-Option).
 LOCAL_ONLY = ("-protocol_whitelist", "file,pipe")
+
+
+def _local_path(path: Path | str) -> str:
+    """Absoluter Dateipfad für ffmpeg/ffprobe: verhindert, dass relative Namen mit ':' als
+    Protokoll (blockiert durch LOCAL_ONLY) oder führendem '-' als Option geparst werden."""
+    return os.path.abspath(os.fspath(path))
+
+
+def _safe_int(*values: object) -> int:
+    """Erster parsebarer, endlicher Ganzzahl-Wert aus values, sonst 0 (fängt z. B. 'N/A' ab)."""
+    for val in values:
+        if val is None or isinstance(val, bool):
+            continue
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(num):
+            return int(num)
+    return 0
 
 
 def _run(cmd: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
@@ -45,11 +66,17 @@ def probe(path: Path) -> dict:
         "ffprobe", "-v", "error", *LOCAL_ONLY, "-select_streams", "a:0",
         "-show_entries", "stream=codec_name,sample_fmt,sample_rate,channels,bit_rate,bits_per_raw_sample",
         "-show_entries", "format=format_name,duration,bit_rate",
-        "-of", "json", str(path),
+        "-of", "json", _local_path(path),
     ])
     if r.returncode != 0:
-        raise RuntimeError(r.stderr.decode(errors="replace"))
-    return json.loads(r.stdout)
+        raise RuntimeError((r.stderr or b"").decode(errors="replace"))
+    try:
+        data = json.loads(r.stdout)
+    except (ValueError, TypeError) as e:
+        raise RuntimeError(f"Ungültige ffprobe-JSON-Ausgabe für {path}: {e}") from e
+    if not isinstance(data, dict):
+        raise RuntimeError(f"Unerwartete ffprobe-JSON-Struktur für {path}: {type(data).__name__}")
+    return data
 
 
 # 32/64-Bit-Formate, die Rekordbox und CDJs ablehnen ("Ungültiges Dateiformat").
@@ -98,7 +125,7 @@ def is_32bit_or_float(path: Path, *, probe_info: dict | None = None) -> bool:
         r = _run([
             "ffprobe", "-v", "error", *LOCAL_ONLY, "-select_streams", "a:0",
             "-show_entries", "stream=codec_name,sample_fmt,bits_per_raw_sample",
-            "-of", "json", str(path),
+            "-of", "json", _local_path(path),
         ])
         if r.returncode != 0:
             return False
@@ -239,27 +266,38 @@ def _decode_window(path: Path, seconds: int, offset: int | None) -> np.ndarray:
     cmd = ["ffmpeg", "-v", "error", *LOCAL_ONLY]
     if offset is not None:
         cmd += ["-ss", str(offset)]
-    cmd += ["-t", str(seconds), "-i", str(path), "-ac", "1", "-ar", str(_SR), "-f", "f32le", "-"]
-    r = _run(cmd, timeout=180)
+    cmd += ["-t", str(seconds), "-i", _local_path(path), "-ac", "1", "-ar", str(_SR), "-f", "f32le", "-"]
+    try:
+        r = _run(cmd, timeout=180)
+    except (subprocess.SubprocessError, OSError) as e:
+        log.warning("ffmpeg-Dekodierung fehlgeschlagen für %s: %s", path.name, e)
+        return np.array([], dtype=np.float32)
     if r.returncode != 0:
         err = (r.stderr or b"").decode(errors="replace").strip()[:300]
         log.warning("ffmpeg-Dekodierung fehlgeschlagen für %s (Exit-Code %d): %s",
                     path.name, r.returncode, err)
         return np.array([], dtype=np.float32)
-    return np.frombuffer(r.stdout, dtype=np.float32)
+    raw = r.stdout or b""
+    # Abgeschnittene Streams liefern teils keine 4-Byte-Vielfachen; Überhang verwerfen statt ValueError.
+    usable = len(raw) - (len(raw) % 4)
+    if usable <= 0:
+        return np.array([], dtype=np.float32)
+    return np.frombuffer(raw[:usable], dtype=np.float32)
 
 
 def _window_cutoff_hz(audio: np.ndarray) -> float:
     """Obere Frequenzgrenze eines dekodierten Ausschnitts; 0.0 bei Stille/nicht messbar."""
-    if audio.size == 0 or not float(np.max(np.abs(audio))) >= _SILENCE_PEAK:   # fängt auch NaN ab
+    n_fft = 4096
+    if audio.size < n_fft or not np.all(np.isfinite(audio)):
+        return 0.0
+    if not float(np.max(np.abs(audio))) >= _SILENCE_PEAK:
         return 0.0
 
-    n_fft = 4096
     hop = n_fft // 2
     window = np.hanning(n_fft)
     frames = [
         np.abs(np.fft.rfft(audio[i:i + n_fft] * window))
-        for i in range(0, audio.size - n_fft, hop)
+        for i in range(0, audio.size - n_fft + 1, hop)
     ]
     spec = 20 * np.log10(np.mean(frames, axis=0) + 1e-12)
     freqs = np.fft.rfftfreq(n_fft, 1 / _SR)
@@ -334,22 +372,30 @@ def loudness_report(path: Path) -> dict:
     ≥ 3.4 LU bei akzeptierten Tracks -> ein wirklich brickwall-gemastertes "Dauer-Clipping"
     ohne jede Dynamik zeigt sich zuverlässiger als sehr niedrige LRA, nicht als hohe Lautheit.
     """
-    r = _run([
-        "ffmpeg", "-v", "info", *LOCAL_ONLY, "-i", str(path),
-        "-filter:a", "ebur128=peak=true", "-f", "null", "-",
-    ], timeout=180)
+    empty = {
+        "integrated_lufs": None,
+        "true_peak_dbfs": None,
+        "loudness_range_lu": None,
+    }
+    try:
+        r = _run([
+            "ffmpeg", "-v", "info", *LOCAL_ONLY, "-i", _local_path(path),
+            "-filter:a", "ebur128=peak=true", "-f", "null", "-",
+        ], timeout=180)
+    except (subprocess.SubprocessError, OSError) as e:
+        log.warning("EBU-R128-Messung fehlgeschlagen für %s: %s", path.name, e)
+        return empty
     stderr = (r.stderr or b"").decode(errors="replace")
     if r.returncode != 0:
         log.warning("EBU-R128-Messung fehlgeschlagen für %s (Exit-Code %d): %s",
                     path.name, r.returncode, stderr.strip()[-300:])
-        return {
-            "integrated_lufs": None,
-            "true_peak_dbfs": None,
-            "loudness_range_lu": None,
-        }
-    i_matches = _LUFS_RE.findall(stderr)
-    p_matches = _PEAK_RE.findall(stderr)
-    lra_matches = _LRA_RE.findall(stderr)
+        return empty
+    # Nur den abschließenden Summary-Block parsen, damit z. B. Kommentar-Metadaten vorab
+    # keine falschen LUFS/Peak-Zeilen liefern.
+    summary = stderr.rsplit("Summary:", 1)[-1] if "Summary:" in stderr else stderr
+    i_matches = _LUFS_RE.findall(summary)
+    p_matches = _PEAK_RE.findall(summary)
+    lra_matches = _LRA_RE.findall(summary)
     return {
         "integrated_lufs": float(i_matches[-1]) if i_matches else None,
         "true_peak_dbfs": float(p_matches[-1]) if p_matches else None,
@@ -403,14 +449,18 @@ def check_file(path: Path, cfg: Config) -> dict:
     """
     q = cfg["quality"]
     info = probe(path)
-    stream = (info.get("streams") or [{}])[0]
-    fmt = info.get("format", {})
-    codec = stream.get("codec_name", "")
+    streams = [s for s in (info.get("streams") or []) if isinstance(s, dict)]
+    stream = streams[0] if streams else {}
+    raw_fmt = info.get("format")
+    fmt = raw_fmt if isinstance(raw_fmt, dict) else {}
+    codec = stream.get("codec_name") or ""
     ext = path.suffix.lower().lstrip(".")
-    bitrate = int(stream.get("bit_rate") or fmt.get("bit_rate") or 0) // 1000
-    sample_rate = int(stream.get("sample_rate") or 0)
+    bitrate = _safe_int(stream.get("bit_rate"), fmt.get("bit_rate")) // 1000
+    sample_rate = _safe_int(stream.get("sample_rate"))
     try:
         duration = float(fmt.get("duration") or 0)
+        if not math.isfinite(duration):
+            duration = 0.0
     except (TypeError, ValueError):   # ffprobe liefert bei manchen Containern "N/A"
         duration = 0.0
 
@@ -421,6 +471,10 @@ def check_file(path: Path, cfg: Config) -> dict:
         "duration": duration if duration > 0 else None,
         "is_32bit_or_float": _is_32bit_stream(stream),
     }
+
+    if not streams:
+        report["reason"] = "Kein Audio-Stream gefunden"
+        return report
 
     ext_lossless = ext in q["accepted_lossless"]
     codec_lossless = is_lossless_codec(codec)

@@ -13,13 +13,13 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 import requests
 
 from .db import TrackDB
-from .fingerprint import compute_fingerprint, find_same_recording
+from .fingerprint import compute_fingerprint, encode_fingerprint, find_same_recording
 from .loudness import normalize_inbox_file
 from .models import Config, DownloadKind, Track
 from .quality import check_file, convert_to_pcm24, is_32bit_or_float
@@ -204,6 +204,40 @@ class State:
         )
         self.db.commit()
 
+    def record_batch(
+        self,
+        seen_tracks: list[Track],
+        rejected_items: list[tuple[Track, str]],
+    ) -> None:
+        """Schreibt gesehene und abgelehnte Tracks gebündelt in einer einzigen Transaktion."""
+        if not seen_tracks and not rejected_items:
+            return
+        with self.db:
+            if seen_tracks:
+                self.db.executemany(
+                    "INSERT OR IGNORE INTO seen (id, url, title, artist) VALUES (?,?,?,?)",
+                    [
+                        (t.id, t.url, t.title, t.artist.strip() if t.artist and t.artist.strip() else None)
+                        for t in seen_tracks
+                    ],
+                )
+            if rejected_items:
+                self.db.executemany(
+                    "INSERT OR REPLACE INTO rejected (id, url, title, reason, cutoff_hz, rejected_at, artist) "
+                    "VALUES (?,?,?,?,?, CURRENT_TIMESTAMP, ?)",
+                    [
+                        (
+                            t.id,
+                            t.url,
+                            t.title,
+                            reason,
+                            t.quality_report.get("cutoff_hz") if t.quality_report else None,
+                            t.artist.strip() if t.artist and t.artist.strip() else None,
+                        )
+                        for t, reason in rejected_items
+                    ],
+                )
+
     def unmark_rejected(self, track_id: int) -> bool:
         """Entfernt einen Track aus rejected (und vorsorglich aus seen). Gibt True zurück,
         wenn ein Quarantäne-Eintrag gelöscht wurde."""
@@ -233,6 +267,40 @@ _AUDIO_EXTS = {".wav", ".aiff", ".aif", ".flac", ".mp3", ".m4a"}
 def _audio_files(root: Path) -> set[Path]:
     """Alle Audio-Dateien unterhalb von *root* (rekursiv, Inbox hat BPM/Key-Unterordner)."""
     return {p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in _AUDIO_EXTS}
+
+
+_INBOX_SKIP_PREFIXES = ("_rejected", ".", "_dl_", ".cloud-tmp", "_eingang")
+_INBOX_SCID_RE = re.compile(r"^\[(\d+)\]")
+
+
+def inbox_track_ids(inbox: Path) -> set[int]:
+    """Alle SoundCloud-IDs aus Dateinamen-Präfixen ``[<id>]`` in einem einzigen Inbox-Durchlauf.
+
+    Nutzt dieselben Ausschlussregeln wie ``find_in_inbox``. Inbox fehlt oder Fehler -> leeres Set.
+    Wirft nie.
+    """
+    ids: set[int] = set()
+    try:
+        inbox = Path(inbox)
+        if not inbox.is_dir():
+            return ids
+        for p in inbox.rglob("*"):
+            if not p.is_file() or p.suffix.lower() not in _AUDIO_EXTS:
+                continue
+            m = _INBOX_SCID_RE.match(p.name)
+            if not m:
+                continue
+            try:
+                parts = p.relative_to(inbox).parts[:-1]
+            except ValueError:
+                continue
+            if any(part.startswith(_INBOX_SKIP_PREFIXES) for part in parts):
+                continue
+            ids.add(int(m.group(1)))
+    except Exception as e:
+        log.warning("Inbox-ID-Scan fehlgeschlagen für %s: %s", inbox, e)
+        return ids
+    return ids
 
 
 def find_in_inbox(inbox: Path, track_id: int) -> Path | None:
@@ -356,6 +424,9 @@ def reject_if_duplicate(t: Track, path: Path, inbox: Path, cfg: Config) -> Path 
         with TrackDB(cfg["state"]["track_db_path"]) as db:
             rec = find_same_recording(fp, db)
         if rec is None:
+            # Berechneten Fingerprint am Track behalten, damit finish_file ihn in TrackDB persistiert.
+            t.fingerprint = encode_fingerprint(fp.values)
+            t.fingerprint_duration = fp.duration
             return path
         target = inbox / "_rejected" / "duplicate"
         target.mkdir(parents=True, exist_ok=True)
@@ -516,8 +587,13 @@ def _fmt_track(t: Track, *, detail_url: str | None = None) -> str:
         felder.append(t.key_camelot)
     if t.quality_report:
         q = t.quality_report
-        mark = "✅" if q["ok"] else "⚠️"
-        felder.append(f"{mark} {q['ext'].upper()} {q['bitrate_kbps']}")
+        ext = q.get("ext")
+        bitrate = q.get("bitrate_kbps")
+        if ext or bitrate is not None:
+            mark = "✅" if q.get("ok") else "⚠️"
+            ext_s = str(ext).upper() if ext else "?"
+            br_s = str(bitrate) if bitrate is not None else "?"
+            felder.append(f"{mark} {ext_s} {br_s}")
     if t.set_minutes:
         felder.append(f"🎛️ Set, {t.set_minutes} min")
     if t.reference_hit:
@@ -531,8 +607,11 @@ def _fmt_track(t: Track, *, detail_url: str | None = None) -> str:
         hinweise.append(f"🔍 via #{_esc(t.exploration_tag)}")
     if t.quality_report and t.quality_report.get("clipped"):
         q = t.quality_report
-        hinweise.append(f"🧱 Brickwall/Clipping (LRA: {q.get('loudness_range_lu')} LU, "
-                        f"Peak: {q.get('true_peak_dbfs')} dBFS)")
+        lra_val = q.get("loudness_range_lu")
+        tp_val = q.get("true_peak_dbfs")
+        lra_s = f"{lra_val} LU" if lra_val is not None else "–"
+        tp_s = f"{tp_val} dBFS" if tp_val is not None else "–"
+        hinweise.append(f"🧱 Brickwall/Clipping (LRA: {lra_s}, Peak: {tp_s})")
     elif t.download_kind == DownloadKind.NATIVE:
         hinweise.append(f'⬇️ <a href="{html.escape(t.url)}">Original manuell laden</a>')
     if t.download_link and t.download_kind not in (DownloadKind.NATIVE, DownloadKind.NONE):
@@ -598,6 +677,7 @@ def build_digest_messages(
     *,
     numbered: bool = False,
     cfg: Config | None = None,
+    persist_items: bool = True,
 ) -> list[DigestMessage]:
     """Heutige Logik von build_digest (Gruppen, Umbruch bei 3900 Zeichen, Fortsetzungs-Kopf,
     „… und N weitere“), zusätzlich:
@@ -605,9 +685,9 @@ def build_digest_messages(
     reihenfolge über alle Nachrichten; jede Nachricht enthält höchstens 10 Tracks (sonst neue
     Nachricht mit Fortsetzungs-Kopf); items enthält (n, t.id) der Tracks dieser Nachricht.
     numbered=False: Text exakt wie bisher, items leer.
-    Store-Tracks, die in den Nachrichten erscheinen, per upsert_store_item in store_items
-    eintragen (Track-DB aus cfg["state"]["track_db_path"]).
-    Gate-Tracks (Hypeddit, Droploud, …) analog per upsert_gate_item in gate_items.
+    persist_items=True: Store-Tracks, die in den Nachrichten erscheinen, per upsert_store_item
+    in store_items eintragen (Track-DB aus cfg["state"]["track_db_path"]); Gate-Tracks analog
+    per upsert_gate_item in gate_items. persist_items=False (z. B. Dry-Run): keine DB-Writes.
     cfg None: Config.load("config.yaml"). Scheitert das Laden oder das Eintragen: log.warning,
     Digest wird trotzdem gebaut."""
     shown = tracks if max_items is None else tracks[:max_items]
@@ -617,7 +697,7 @@ def build_digest_messages(
         if t.download_kind == DownloadKind.STORE and (t.purchase_url or t.download_link)
     ]
     gate_tracks = [t for t in shown if t.download_kind in _GATE_KINDS and t.download_link]
-    if store_tracks or gate_tracks:
+    if persist_items and (store_tracks or gate_tracks):
         cfg_to_use = cfg
         if cfg_to_use is None:
             from .models import Config
@@ -695,10 +775,12 @@ def send_digest(
     chat_id: str | None = None,
     *,
     buttons: bool,
+    on_sent: Callable[[list[int]], None] | None = None,
 ) -> None:
     """Wie send_telegram (sendMessage über telegram_call, parse_mode HTML, ohne Link-Vorschau,
     fehlende Zugangsdaten -> nur loggen und drucken). Bei buttons=True und nicht leeren items
-    zusätzlich "reply_markup": feedback_keyboard(items)."""
+    zusätzlich "reply_markup": feedback_keyboard(items). Ist on_sent gesetzt, wird es nach
+    jeder erfolgreich gesendeten Nachricht mit deren SoundCloud-IDs aufgerufen."""
     token, chat = cfg.telegram_token, chat_id or cfg.telegram_chat_id
     if not token or not chat:
         log.warning("TELEGRAM_BOT_TOKEN/CHAT_ID fehlen – Digest wird nur geloggt")
@@ -717,6 +799,8 @@ def send_digest(
             if kb:
                 payload["reply_markup"] = kb
         telegram_call(token, "sendMessage", json=payload)
+        if on_sent is not None and m.items:
+            on_sent([sc_id for _, sc_id in m.items])
 
 
 def send_telegram(cfg: Config, messages: list[str], chat_id: str | None = None) -> None:
@@ -745,15 +829,21 @@ def _now_str() -> str:
     return f"{d.day}.{d.month}.{d.year}, {d:%H:%M:%S}"
 
 
+def _single_line(text: str | None) -> str:
+    """Ersetzt Zeilenumbrüche durch Leerzeichen, damit zeilenbasierte Exporte intakt bleiben."""
+    return re.sub(r"[\r\n]+", " ", text or "").strip()
+
+
 def _fmt_track_txt(t: Track) -> str:
     """Ein Feld pro Track im Format [Genre]  |  Artist - Titel  |  URL (kompatibel zu Extension-Exports)."""
-    tag = t.genre.strip() if t.genre and t.genre.strip() else "Unknown Genre"
+    genre = _single_line(t.genre)
+    tag = genre if genre else "Unknown Genre"
     if t.reference_hit:
         tag = f"REF: {tag}"
     if t.quality_report and t.quality_report.get("clipped"):
         tag = f"CLIPPED: {tag}"
     link = t.download_link if (t.download_link and t.download_kind not in (DownloadKind.NATIVE, DownloadKind.NONE)) else t.url
-    return f"[{tag}]  |  {t.artist} - {t.title}  |  {link}"
+    return f"[{tag}]  |  {_single_line(t.artist)} - {_single_line(t.title)}  |  {_single_line(link)}"
 
 
 def build_export_txt(tracks: list[Track], folder_name: str = "sc-digger") -> str:
@@ -813,6 +903,43 @@ def send_telegram_document(cfg: Config, filename: str, content: str, chat_id: st
     log.info("Export-Anhang gesendet: %s (%d Bytes, message_id=%s)", filename, len(daten), message_id)
 
 
+_HTML_TAG_RE = re.compile(r"<(/?)([a-zA-Z]+)(?:\s[^>]*)?>")
+_DANGLING_ENTITY_RE = re.compile(r"&[a-zA-Z0-9#]*$")
+
+
+def _truncate_telegram_html(text: str, limit: int = 1024) -> str:
+    """Kürzt Telegram-HTML auf höchstens limit Zeichen, ohne Tags oder Entities aufzubrechen."""
+    if len(text) <= limit:
+        return text
+
+    def _safe_prefix(raw: str, max_len: int) -> tuple[str, str]:
+        cut = raw[:max_len]
+        # Abgeschnittenes '<...' am Ende entfernen
+        last_lt = cut.rfind("<")
+        if last_lt > cut.rfind(">"):
+            cut = cut[:last_lt]
+        # Abgeschnittene HTML-Entity '&...' am Ende entfernen
+        cut = _DANGLING_ENTITY_RE.sub("", cut)
+        stack: list[str] = []
+        for m in _HTML_TAG_RE.finditer(cut):
+            is_close, name = bool(m.group(1)), m.group(2).lower()
+            if is_close:
+                if stack and stack[-1] == name:
+                    stack.pop()
+            else:
+                stack.append(name)
+        closing = "".join(f"</{tag}>" for tag in reversed(stack))
+        return cut, closing
+
+    max_len = limit
+    for _ in range(4):
+        cut, closing = _safe_prefix(text, max_len)
+        if len(cut) + len(closing) <= limit:
+            return cut + closing
+        max_len = max(0, limit - len(closing))
+    return re.sub(r"<[^>]+>", "", text)[:limit]
+
+
 def send_telegram_photo(
     cfg: Config,
     photo_bytes: bytes | None,
@@ -833,7 +960,7 @@ def send_telegram_photo(
         log.warning("TELEGRAM_BOT_TOKEN/CHAT_ID fehlen – Statistik-Foto wird nicht verschickt")
         return
     if photo_bytes:
-        short = caption[:1024] if caption and len(caption) > 1024 else caption
+        short = _truncate_telegram_html(caption, 1024) if caption and len(caption) > 1024 else caption
         try:
             telegram_call(token, "sendPhoto", timeout=30,
                           data={"chat_id": chat, "caption": short, "parse_mode": "HTML"},

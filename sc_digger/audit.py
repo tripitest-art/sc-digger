@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import logging
+import math
 import os
 import re
 import tempfile
@@ -38,7 +39,10 @@ from .rekordbox import (
     VERSION_TYPE_PLAYLISTS,
     _bpm_sort_key,
     _camelot_sort_key,
+    _finite_nonneg,
+    _finite_pos,
     _playlist_folder,
+    _xml_safe,
     generate_hot_cues,
     laptop_location,
 )
@@ -98,6 +102,8 @@ class AuditSummary:
     # Pfade von Inbox-Zeilen, deren Datei auf der Platte fehlt. Der Audit meldet sie nur;
     # er ändert weder Zeile noch Datei (Goldene Regel 4).
     inbox_missing: list[str] = field(default_factory=list)
+    # Pfade von Audio-Dateien in der Inbox ohne Zeile in der Track-DB (read-only).
+    inbox_unregistered: list[str] = field(default_factory=list)
 
 
 # ================================================================= Tag-Inspektion
@@ -557,6 +563,23 @@ def generate_html_report(summary: AuditSummary, target_dir: str | Path) -> str:
             '<p class="subtitle">🗂️ Inbox-Zeilen ohne Datei: 0 — jede Inbox-Zeile hat ihre Datei</p>'
         )
 
+    # Inbox-Dateien ohne DB-Zeile: eigener Block, auch bei 0 — Gegenrichtung zu inbox_missing.
+    if summary.inbox_unregistered:
+        eintraege_unreg = "".join(
+            f"<li><code>{html.escape(p)}</code></li>" for p in summary.inbox_unregistered
+        )
+        inbox_unregistered_html = (
+            '<div class="warnung"><strong>🗂️ Inbox-Dateien ohne Zeile: '
+            f"{len(summary.inbox_unregistered)}</strong><br>"
+            "Diese Dateien in der Inbox haben keine Zeile in der Track-DB. Es wird nichts "
+            "geändert: keine Zeile angelegt, keine Datei angefasst (Goldene Regel 4)."
+            f"<ul>{eintraege_unreg}</ul></div>"
+        )
+    else:
+        inbox_unregistered_html = (
+            '<p class="subtitle">🗂️ Inbox-Dateien ohne Zeile: 0</p>'
+        )
+
     return f"""<!DOCTYPE html>
 <html lang="de">
 <head>
@@ -658,6 +681,7 @@ def generate_html_report(summary: AuditSummary, target_dir: str | Path) -> str:
   <p class="subtitle">Pfad: <code>{html.escape(folder_str)}</code> | Dauer: {summary.duration_sec:.1f} s</p>
   {warnung_html}
   {inbox_html}
+  {inbox_unregistered_html}
 
   <div class="grid">
     <div class="stat-card">
@@ -762,6 +786,35 @@ def find_missing_inbox_tracks(db: TrackDB) -> list[TrackRecord]:
         for rec in db.list_tracks(status=TrackStatus.INBOX)
         if not Path(rec.path).is_file()
     ]
+
+
+def find_unregistered_inbox_files(db: TrackDB, inbox_dir: str | Path) -> list[str]:
+    """Audio-Dateien unter inbox_dir, für die tracks keine Zeile hat.
+
+    - rekursiv; Endungen aus AUDIO_EXTENSIONS (audit.py:55), Groß-/Kleinschreibung egal
+    - Unterordner, deren Name mit '_' beginnt (_rejected, _eingang, …), werden übersprungen
+    - Vergleich über aufgelöste absolute Pfade (Path.resolve) gegen alle tracks.path
+    - Rückgabe: sortierte Liste der absoluten Pfade als Strings
+    - Fehlt inbox_dir oder ist sie kein Verzeichnis: leere Liste
+    - Rein lesend: weder Zeilen noch Dateien werden geändert (Goldene Regel 4)
+    """
+    if not inbox_dir:
+        return []
+    root = Path(inbox_dir)
+    if not root.is_dir():
+        return []
+
+    bekannte = {str(Path(rec.path).resolve()) for rec in db.list_tracks()}
+    unregistriert: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not d.startswith("_")]
+        for name in filenames:
+            p = Path(dirpath) / name
+            if p.suffix.lower() in AUDIO_EXTENSIONS:
+                resolved = str(p.resolve())
+                if resolved not in bekannte:
+                    unregistriert.append(resolved)
+    return sorted(unregistriert)
 
 
 def mark_adopted_tracks(
@@ -964,43 +1017,44 @@ def export_collection_xml(
 
     coll = ET.SubElement(root, "COLLECTION", {"Entries": str(len(mapped))})
     for track_id, t, loc in mapped:
+        safe_dur = _finite_nonneg(t.duration_s) or 0.0
+        safe_bpm = _finite_pos(t.bpm)
+        safe_lufs = t.lufs if (t.lufs is not None and math.isfinite(t.lufs)) else None
         attr = {
             "TrackID": track_id,
-            "Name": t.title,
-            "Artist": t.artist,
-            "Genre": t.genre,
+            "Name": _xml_safe(t.title),
+            "Artist": _xml_safe(t.artist),
+            "Genre": _xml_safe(t.genre),
             "Kind": KINDS.get(t.path.suffix.lower(), ""),
             "Size": str(t.size),
-            "TotalTime": str(int(round(t.duration_s))),
+            "TotalTime": str(int(round(safe_dur))),
             "DateAdded": t.added.strftime("%Y-%m-%d"),
-            "Comments": t.comment,
-            "Tonality": t.key,
-            "Location": loc,
+            "Comments": _xml_safe(t.comment),
+            "Tonality": _xml_safe(t.key),
+            "Location": _xml_safe(loc),
         }
-        if t.bpm is not None:
-            attr["AverageBpm"] = f"{t.bpm:.2f}"
+        if safe_bpm is not None:
+            attr["AverageBpm"] = f"{safe_bpm:.2f}"
         if compact_style_comments:
-            analysis = classify_track(bpm=t.bpm, title=t.title)
-            attr["Comments"] = format_compact_rekordbox_comment(
+            analysis = classify_track(bpm=safe_bpm, title=t.title)
+            attr["Comments"] = _xml_safe(format_compact_rekordbox_comment(
                 analysis,
-                bpm=t.bpm,
+                bpm=safe_bpm,
                 key_camelot=t.key or None,
-                drop1_s=t.drop_s,
-                drop2_s=t.drop2_s,
-                lufs=t.lufs,
-            )
+                drop1_s=_finite_nonneg(t.drop_s),
+                drop2_s=_finite_nonneg(t.drop2_s),
+                lufs=safe_lufs,
+            ))
         track_node = ET.SubElement(coll, "TRACK", attr)
         # Beatgrid-Anker vor den Cue-Marken, damit er erstes TRACK-Kind bleibt (wie build_xml).
-        if grid_anchor and t.first_kick_s is not None and t.bpm is not None:
-            kick_s = float(t.first_kick_s)
-            anchor_bpm = float(t.bpm)
-            if kick_s >= 0 and anchor_bpm > 0:
-                ET.SubElement(track_node, "TEMPO", {
-                    "Beginning": f"{kick_s:.3f}",
-                    "Bpm": f"{anchor_bpm:.2f}",
-                    "Metro": "4/4",
-                    "Battito": "1",
-                })
+        kick_s = _finite_nonneg(t.first_kick_s)
+        if grid_anchor and kick_s is not None and safe_bpm is not None:
+            ET.SubElement(track_node, "TEMPO", {
+                "Beginning": f"{kick_s:.3f}",
+                "Bpm": f"{safe_bpm:.2f}",
+                "Metro": "4/4",
+                "Battito": "1",
+            })
         _append_cue_marks(
             track_node,
             t,
@@ -1142,6 +1196,15 @@ def run_audit(
         # Inbox-Zeilen ohne Datei: nur ermitteln und melden, nichts markieren oder löschen.
         summary.inbox_missing = [rec.path for rec in find_missing_inbox_tracks(db)]
 
+        # Inbox-Dateien ohne DB-Zeile: nur ermitteln und melden, solange inbox_dir existiert.
+        inbox_dir: str | None = None
+        try:
+            inbox_dir = cfg["download"]["inbox_dir"]
+        except (KeyError, TypeError):
+            inbox_dir = None
+        if inbox_dir and Path(inbox_dir).is_dir():
+            summary.inbox_unregistered = find_unregistered_inbox_files(db, inbox_dir)
+
         if export_xml_path:
             coll_dir: str | None = None
             try:
@@ -1231,6 +1294,11 @@ def run_audit(
     print(f"\n🗂️  INBOX-ZEILEN OHNE DATEI: {len(summary.inbox_missing)}")
     for missing_path in summary.inbox_missing:
         print(f" - {missing_path}")
+
+    # Inbox-Dateien ohne DB-Zeile: nur melden, nichts anlegen oder verschieben (Goldene Regel 4)
+    print(f"\n🗂️  INBOX-DATEIEN OHNE ZEILE: {len(summary.inbox_unregistered)}")
+    for unregistered_path in summary.inbox_unregistered:
+        print(f" - {unregistered_path}")
 
     # HTML-Report speichern, falls Pfad angegeben
     if report_path:

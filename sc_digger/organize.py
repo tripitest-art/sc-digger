@@ -6,6 +6,7 @@ vollständigen Metadaten getaggt, sodass sie in DJ-Software sofort nutzbar sind.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import shutil
@@ -24,7 +25,7 @@ _BPM_BUCKET_SIZE = 5
 
 def _bpm_bucket(bpm: float | None, bucket_size: int = _BPM_BUCKET_SIZE) -> str:
     """Erzeugt ein BPM-Bucket-Label, z.B. '150-155'."""
-    if bpm is None:
+    if bpm is None or isinstance(bpm, bool) or not math.isfinite(bpm):
         return "unknown-bpm"
     lo = int(bpm // bucket_size) * bucket_size
     return f"{lo}-{lo + bucket_size}"
@@ -95,22 +96,34 @@ def loudness_tag_values(report: dict | None) -> dict[str, str]:
     if not isinstance(report, dict):
         return {}
     out: dict[str, str] = {}
-    try:
-        lufs = report.get("integrated_lufs")
-        if lufs is not None:
-            out["REPLAYGAIN_TRACK_GAIN"] = f"{REPLAYGAIN_REFERENCE_LUFS - float(lufs):.2f} dB"
-            out["SCDIGGER_LUFS"] = f"{float(lufs):.1f}"
 
-        tp = report.get("true_peak_dbfs")
-        if tp is not None:
-            out["REPLAYGAIN_TRACK_PEAK"] = f"{10 ** (float(tp) / 20):.6f}"
+    def _finite(val: object) -> float | None:
+        if val is None or isinstance(val, bool):
+            return None
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return None
+        return num if math.isfinite(num) else None
 
-        lra = report.get("loudness_range_lu")
-        if lra is not None:
-            out["SCDIGGER_LRA"] = f"{float(lra):.1f}"
-    except Exception as e:
-        log.warning("Lautheits-Tags konnten nicht berechnet werden: %s", e)
-        return {}
+    lufs = _finite(report.get("integrated_lufs"))
+    if lufs is not None:
+        out["REPLAYGAIN_TRACK_GAIN"] = f"{REPLAYGAIN_REFERENCE_LUFS - lufs:.2f} dB"
+        out["SCDIGGER_LUFS"] = f"{lufs:.1f}"
+
+    tp = _finite(report.get("true_peak_dbfs"))
+    if tp is not None:
+        try:
+            peak_lin = 10 ** (tp / 20)
+            if math.isfinite(peak_lin):
+                out["REPLAYGAIN_TRACK_PEAK"] = f"{peak_lin:.6f}"
+        except OverflowError:
+            log.warning("True-Peak-Wert außerhalb des darstellbaren Bereichs: %r", tp)
+
+    lra = _finite(report.get("loudness_range_lu"))
+    if lra is not None:
+        out["SCDIGGER_LRA"] = f"{lra:.1f}"
+
     return out
 
 

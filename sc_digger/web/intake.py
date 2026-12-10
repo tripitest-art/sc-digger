@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -17,6 +18,7 @@ from typing import BinaryIO
 from ..intake import AUDIO_EXTS, track_from_file
 from ..models import Config, Track
 from ..redact import redact
+from ..runlock import RunLockBusy, run_lock
 
 log = logging.getLogger(__name__)
 
@@ -118,7 +120,23 @@ def _ingest(file_bytes: BinaryIO, name: str, cfg: Config, max_bytes: int) -> Upl
         # Import erst hier: die Web-App muss die restliche Pipeline nicht mitladen.
         from ..main import finish_file
 
-        result_path = finish_file(t, target, inbox, cfg)
+        state_cfg = cfg.raw.get("state") if isinstance(cfg.raw, dict) else None
+        db_path = state_cfg.get("db_path") if isinstance(state_cfg, dict) else None
+        with ExitStack() as stack:
+            if isinstance(db_path, (str, os.PathLike)) and str(db_path):
+                try:
+                    stack.enter_context(
+                        run_lock(Path(db_path).parent, "web-intake", wait_s=30.0, poll_s=1.0)
+                    )
+                except OSError as e:
+                    log.warning("Lauf-Sperre bei Web-Intake nicht verfügbar (%s), fahre ohne Sperre fort",
+                                type(e).__name__)
+            result_path = finish_file(t, target, inbox, cfg)
+    except RunLockBusy as e:
+        _remove(target)
+        log.warning("Upload von %s abgelehnt (Sperre belegt): %s", name, e)
+        return UploadResult(ok=False, filename=name, status="error",
+                            message="Pipeline ist gerade aktiv – bitte gleich erneut versuchen.")
     except Exception as e:
         _remove(target)
         log.warning("Verarbeitung von %s fehlgeschlagen: %s", name, redact(e))
