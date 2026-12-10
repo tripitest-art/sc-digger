@@ -162,6 +162,8 @@ Liegen in einer Audiodatei Cue-Tags aus der Strukturanalyse (`cues.py`, `structu
 - **Memory Cues:** Mit `rekordbox.cues_as_memory: true` (Standard `true`) werden die Cue-Punkte zusätzlich als Memory Cues hinterlegt.
 - **Phrasen-Quantisierung:** `cues_phrase_align: true` (`phrase.py`) richtet Sektions-Cues (Drop, Breakdown) am 16/32-Beat-Phrasengitter relativ zum ersten Kick aus. Liegt ein Drop musikalisch außerhalb des Rasters, kann `phrase_warning: true` einen warnenden roten Memory Cue setzen. Der Beatgrid-Anker (`grid_anchor: true`) platziert Takt 1 / Beat 1 exakt auf den ersten Kick (`first_kick_s`), sodass das Beatgrid auch bei schnellem Techno (150+ BPM) absolut synchron sitzt.
 
+Leere Cue-Ergebnisse (ohne verwertbare Cue-Punkte über `0.0`) werden nicht übernommen, und der zugehörige Cue-Job wird als fehlgeschlagen (`failed`) markiert.
+
 `audit --export-xml` exportiert die Bibliothek mit denselben Optionen wie der Inbox-Export: `rekordbox.hot_cue_layout`, `grid_anchor`, `cues_phrase_align`, `cues_as_hotcues`, `cues_as_memory` und `compact_style_comments` werden aus der Konfiguration übernommen (fehlende Schlüssel: Standardwert wie bei `write_rekordbox_xml`, also `legacy`, Anker an, Phrasen-Ausrichtung und Kompakt-Kommentar aus, Hot- und Memory-Cues an). `TotalTime` trägt die in der TrackDB gespeicherte Dauer (fehlt sie: `0`). Cue-Zeiten stammen weiterhin nur aus den Cue-Tags der Dateien; die Sammlung selbst bleibt unverändert und wird nicht getaggt.
 
 In Rekordbox einrichten:
