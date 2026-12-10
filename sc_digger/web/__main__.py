@@ -11,12 +11,34 @@ import uvicorn
 
 from ..heartbeat import HeartbeatThread
 from ..models import Config
-from ..redact import install_redacting_logging
+from ..redact import RedactingFilter, install_redacting_logging
 from .app import FailureTracker, create_app
+
+# Uvicorn legt diese Logger erst beim Serverstart in configure_logging() mit propagate=False und
+# eigenen Handlern an; ein Filter am Root-Logger erreicht ihre Zeilen nie.
+_UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+
+
+def attach_redaction_to_uvicorn_loggers() -> list[str]:
+    """Hängt je einen RedactingFilter an uvicorn, uvicorn.error und uvicorn.access.
+
+    Filter auf dem Logger-Objekt überleben Uvicorns configure_logging(), weil dort nur
+    Handler gesetzt werden. Kein doppelter Filter, wenn sie schon dran sind.
+    Rückgabe: die Namen der Logger, an denen jetzt ein RedactingFilter hängt.
+    """
+    attached: list[str] = []
+    for name in _UVICORN_LOGGERS:
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, RedactingFilter) for f in logger.filters):
+            logger.addFilter(RedactingFilter())
+        attached.append(name)
+    return attached
 
 
 def main(argv: list[str] | None = None) -> int:
     install_redacting_logging(logging.INFO)
+    # Vor uvicorn.run(), damit schon die erste Zugriffszeile maskiert wird.
+    attach_redaction_to_uvicorn_loggers()
     parser = argparse.ArgumentParser(prog="python -m sc_digger.web")
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--host", default="127.0.0.1")
