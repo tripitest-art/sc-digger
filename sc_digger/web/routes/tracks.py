@@ -6,6 +6,7 @@ import logging
 import math
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -19,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from ...db import TrackDB, log_activity
 from ...tags import normalize_tag
 from ..audio import resolve_playable_path
+from .. import waveform as waveform_module
 from ..common import (
     _audio_response,
     _connect_readonly,
@@ -36,12 +38,17 @@ from ..duplicates_cache import DuplicateResult, cache_path_for, cached_duplicate
 from ..database import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
+    _parse_cues,
+    list_failed_jobs,
     query_duplicate_groups,
     query_similar_tracks,
     query_tracks,
+    query_triage_counts,
     taste_model_info,
 )
 from ..inbox_cleanup import list_inbox_duplicates, move_inbox_duplicates
+from ..status import _read_job_summary
+from ..workstation import read_state as read_workstation_state
 
 router = APIRouter()
 
@@ -131,6 +138,7 @@ def api_tracks(request: Request):
     result = query_tracks(
         cfg["state"]["track_db_path"],
         status=params.get("status") or None,
+        triage=params.get("triage") or None,
         search=params.get("q") or None,
         tag=params.get("tag") or None,
         bpm_min=_query_float(params.get("bpm_min")),
@@ -144,6 +152,7 @@ def api_tracks(request: Request):
         descending=(direction == "desc"),
         limit=_query_int(params.get("limit"), DEFAULT_LIMIT),
         offset=_query_int(params.get("offset"), 0),
+        duplicate_cache_path=cache_path_for(cfg["state"]["db_path"]),
     )
     return JSONResponse(result.to_dict())
 
@@ -220,6 +229,63 @@ def api_audio(request: Request, track_id: int):
     return _audio_response(request, track_path, cfg)
 
 
+@router.get("/api/audio/{track_id}/waveform")
+async def api_audio_waveform(request: Request, track_id: int):
+    """Normalisierte Waveform-Peaks + erkannte Cue-Punkte für den Sticky-Player (Slice 2)."""
+    cfg = request.app.state.cfg
+    track_path: str | None = None
+    raw_cues: str | None = None
+    db_duration: float | None = None
+    try:
+        with closing(_connect_readonly(cfg["state"]["track_db_path"])) as db:
+            if _table_exists(db, "tracks"):
+                cols = {r["name"] for r in db.execute("PRAGMA table_info(tracks)").fetchall()}
+                cues_col = "rb_cues" if "rb_cues" in cols else "NULL AS rb_cues"
+                dur_col = "duration" if "duration" in cols else "NULL AS duration"
+                row = db.execute(
+                    f"SELECT path, {cues_col}, {dur_col} FROM tracks WHERE id = ?",
+                    (track_id,),
+                ).fetchone()
+                if row is not None:
+                    track_path = row["path"]
+                    raw_cues = row["rb_cues"]
+                    db_duration = row["duration"]
+    except sqlite3.Error:
+        track_path = None
+
+    if not track_path:
+        return JSONResponse({"ok": False, "error": "Track nicht gefunden"}, status_code=404)
+
+    resolved = resolve_playable_path(track_path, _playable_roots(cfg))
+    if resolved is None:
+        return JSONResponse({"ok": False, "error": "Track nicht gefunden"}, status_code=404)
+
+    bins = waveform_module.clamp_bins(_query_int(request.query_params.get("bins"), waveform_module.DEFAULT_BINS))
+    cache_dir = waveform_module.cache_dir_for(cfg["state"]["db_path"])
+    result = await run_in_threadpool(
+        waveform_module.get_or_build_waveform,
+        resolved,
+        cache_dir,
+        track_id,
+        bins=bins,
+    )
+    if result is None:
+        return JSONResponse({"ok": False, "error": "Waveform nicht verfügbar"}, status_code=404)
+
+    duration_s = float(db_duration) if db_duration is not None else result.get("duration_s")
+    return JSONResponse(
+        {
+            "ok": True,
+            "track_id": track_id,
+            "bins": result["bins"],
+            "duration_s": duration_s,
+            "peaks": result["peaks"],
+            "cues": _parse_cues(raw_cues),
+        },
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
 # Freie Tags im Track-Explorer setzen (Issue #675)
 @router.post("/api/tracks/{track_id}/tags")
 async def api_track_add_tag(request: Request, track_id: int):
@@ -269,6 +335,7 @@ def tracks_page(request: Request):
     filters = {
         "q": params.get("q") or "",
         "status": params.get("status") or "",
+        "triage": params.get("triage") or "",
         "quality": params.get("quality") or "",
         "key_camelot": params.get("key_camelot") or "",
         "bpm_min": params.get("bpm_min") or "",
@@ -290,6 +357,7 @@ def tracks_page(request: Request):
     result = query_tracks(
         cfg["state"]["track_db_path"],
         status=filters["status"] or None,
+        triage=filters["triage"] or None,
         search=filters["q"] or None,
         tag=filters["tag"] or None,
         bpm_min=_query_float(filters["bpm_min"]),
@@ -304,6 +372,7 @@ def tracks_page(request: Request):
         descending=descending,
         limit=page_size,
         offset=offset,
+        duplicate_cache_path=cache_path_for(cfg["state"]["db_path"]),
     )
 
     # Nur Zeilen mit vorhandener lokaler Datei bekommen einen Abspiel-Knopf.
@@ -337,11 +406,19 @@ def tracks_page(request: Request):
 
     total_pages = max(1, (result.total + page_size - 1) // page_size)
     filter_chips = active_filter_chips(
-        filters,
+        {k: v for k, v in filters.items() if k != "triage"},
         limit=page_size,
         sort=sort,
         direction=direction,
     )
+
+    triage_counts = query_triage_counts(
+        cfg["state"]["track_db_path"],
+        cfg["state"].get("db_path"),
+    )
+    pipeline_jobs = _read_job_summary(cfg["state"]["track_db_path"], datetime.now(timezone.utc))
+    failed_jobs = list_failed_jobs(cfg["state"]["track_db_path"], limit=10)
+    workstation_state = read_workstation_state(cfg)
 
     return _render(
         "tracks.html",
@@ -352,6 +429,10 @@ def tracks_page(request: Request):
         total_pages=total_pages,
         filters=filters,
         filter_chips=filter_chips,
+        triage_counts=triage_counts,
+        pipeline_jobs=pipeline_jobs,
+        failed_jobs=failed_jobs,
+        workstation_state=workstation_state,
         taste_info=taste_model_info(cfg["state"]["track_db_path"]),
         current_sort=sort,
         current_dir=direction,

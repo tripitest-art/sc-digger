@@ -5,6 +5,7 @@ import json
 import logging
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -16,12 +17,21 @@ from ..common import (
     _audio_response,
     _connect_readonly,
     _require_json_content_type,
+    _same_origin,
     _table_exists,
     mount_router,
 )
 
 log = logging.getLogger(__name__)
-from ..database import claim_job_for_worker, finish_job, heartbeat_job
+from ..database import (
+    claim_job_for_worker,
+    finish_job,
+    heartbeat_job,
+    list_failed_jobs,
+    query_triage_counts,
+    retry_failed_job,
+)
+from ..status import _read_job_summary
 from ..workstation import read_state, start_run
 
 router = APIRouter()
@@ -167,6 +177,40 @@ def api_jobs_audio(request: Request, job_id: int):
     if not track_path:
         return PlainTextResponse("Track nicht gefunden", status_code=404)
     return _audio_response(request, track_path, cfg)
+
+
+@router.post("/api/jobs/{job_id}/retry")
+def api_jobs_retry(request: Request, job_id: int):
+    """Setzt einen fehlgeschlagenen Pipeline-Job wieder auf ``pending`` (CSRF-geschützt)."""
+    if not _same_origin(request):
+        return JSONResponse({"ok": False, "error": "Ungültige Herkunft"}, status_code=403)
+    ct_err = _require_json_content_type(request, allow_empty_body=True)
+    if ct_err is not None:
+        return ct_err
+    job = retry_failed_job(request.app.state.cfg["state"]["track_db_path"], job_id)
+    if job is None:
+        return JSONResponse(
+            {"ok": False, "error": "Job nicht gefunden oder nicht fehlgeschlagen"},
+            status_code=404,
+        )
+    return JSONResponse({"ok": True, "job": job})
+
+
+@router.get("/api/pipeline/summary")
+def api_pipeline_summary(request: Request):
+    """Kompakter Pipeline-Fortschritt für Triage-Leiste und Live-Polling (rein lesend)."""
+    cfg = request.app.state.cfg
+    state_cfg = cfg["state"]
+    track_db = state_cfg["track_db_path"]
+    state_db = state_cfg.get("db_path")
+    job_summary = _read_job_summary(track_db, datetime.now(timezone.utc))
+    return JSONResponse({
+        "ok": True,
+        "jobs": job_summary.to_dict(),
+        "failed_jobs": list_failed_jobs(track_db, limit=20),
+        "triage_counts": query_triage_counts(track_db, state_db),
+        "workstation": read_state(cfg).to_dict(),
+    })
 
 
 def register(app) -> None:

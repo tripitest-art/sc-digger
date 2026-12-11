@@ -1,0 +1,439 @@
+{# Status-Filter-Tabs & kompakte Pipeline-Fortschrittsanzeige (Triage Slice 3). #}
+<style>
+  .triage-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+  }
+  .triage-tabs-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 0.55rem 0.85rem;
+    box-shadow: var(--shadow-card);
+  }
+  .triage-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    align-items: center;
+  }
+  .triage-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.36rem 0.72rem;
+    border-radius: 8px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    background-color: var(--bg-card-subtle);
+    border: 1px solid var(--border);
+    text-decoration: none;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+  }
+  .triage-tab:hover {
+    color: var(--text-main);
+    border-color: var(--accent-primary);
+    text-decoration: none;
+  }
+  .triage-tab.active {
+    color: #fff;
+    background: linear-gradient(180deg, rgba(59, 130, 246, 0.25), rgba(59, 130, 246, 0.12));
+    border-color: rgba(59, 130, 246, 0.55);
+  }
+  .triage-tab-count {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    padding: 0.05rem 0.42rem;
+    border-radius: 9999px;
+    background-color: rgba(255, 255, 255, 0.06);
+    color: var(--text-main);
+  }
+  .triage-tab.has-err .triage-tab-count {
+    background-color: var(--accent-err-bg);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.35);
+  }
+  .triage-tab-aux {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .pipeline-bar {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 0.65rem 0.95rem;
+    box-shadow: var(--shadow-card);
+  }
+  .pipeline-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .pipeline-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+  .pipeline-ws {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-weight: 600;
+    color: var(--text-main);
+  }
+  .pipeline-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--text-dim);
+    display: inline-block;
+  }
+  .pipeline-ws.is-active .pipeline-dot {
+    background-color: var(--accent-ok);
+    box-shadow: 0 0 8px var(--accent-ok);
+  }
+  .pipeline-progress {
+    width: 7.5rem;
+    height: 6px;
+    border: none;
+    border-radius: 9999px;
+    overflow: hidden;
+    background-color: var(--bg-input);
+    accent-color: var(--accent-primary);
+  }
+  .pipeline-progress::-webkit-progress-bar {
+    background-color: var(--bg-input);
+    border-radius: 9999px;
+  }
+  .pipeline-progress::-webkit-progress-value {
+    background-color: var(--accent-primary);
+    border-radius: 9999px;
+  }
+  .pipeline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .pipeline-errors {
+    margin-top: 0.65rem;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--border);
+  }
+  .pipeline-errors summary {
+    cursor: pointer;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #f87171;
+  }
+  .pipeline-error-list {
+    list-style: none;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .pipeline-error-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.4rem 0.65rem;
+    border-radius: 6px;
+    background-color: var(--bg-card-subtle);
+    border: 1px solid rgba(239, 68, 68, 0.25);
+    font-size: 0.78rem;
+  }
+  .pipeline-error-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+    flex: 1 1 240px;
+  }
+  .pipeline-error-msg {
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 42ch;
+    white-space: nowrap;
+  }
+  .job-retry-btn:disabled {
+    opacity: 0.5;
+    cursor: wait;
+  }
+  @media (max-width: 720px) {
+    .triage-tabs {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      width: 100%;
+      padding-bottom: 0.15rem;
+    }
+    .pipeline-progress {
+      width: 5.5rem;
+    }
+    .pipeline-error-msg {
+      white-space: normal;
+      max-width: none;
+    }
+  }
+</style>
+
+{% set tc = triage_counts or {} %}
+{% set pj = pipeline_jobs %}
+{% set pj_pending = pj.pending if pj else 0 %}
+{% set pj_running = pj.running if pj else 0 %}
+{% set pj_completed = pj.completed if pj else 0 %}
+{% set pj_failed = pj.failed if pj else 0 %}
+{% set pj_total = pj_pending + pj_running + pj_completed + pj_failed %}
+{% set active_triage = filters.triage if filters is defined else '' %}
+
+<div class="triage-shell" id="triage-shell">
+  <div class="triage-tabs-bar">
+    <nav class="triage-tabs" aria-label="Triage-Status-Filter">
+      <a href="/tracks?triage=unreviewed" class="triage-tab {% if active_triage == 'unreviewed' %}active{% endif %}" data-triage-tab="unreviewed">
+        Ungeprüft <span class="triage-tab-count" data-triage-count="unreviewed">{{ tc.get('unreviewed', 0) }}</span>
+      </a>
+      <a href="/tracks?triage=approved" class="triage-tab {% if active_triage == 'approved' %}active{% endif %}" data-triage-tab="approved">
+        Freigegeben <span class="triage-tab-count" data-triage-count="approved">{{ tc.get('approved', 0) }}</span>
+      </a>
+      <a href="/tracks?triage=processing" class="triage-tab {% if active_triage == 'processing' %}active{% endif %}" data-triage-tab="processing">
+        In Verarbeitung <span class="triage-tab-count" data-triage-count="processing">{{ tc.get('processing', 0) }}</span>
+      </a>
+      <a href="/tracks?triage=ready" class="triage-tab {% if active_triage == 'ready' %}active{% endif %}" data-triage-tab="ready">
+        Rekordbox-Ready <span class="triage-tab-count" data-triage-count="ready">{{ tc.get('ready', 0) }}</span>
+      </a>
+      <a href="/tracks?triage=error" class="triage-tab {% if active_triage == 'error' %}active{% endif %}{% if tc.get('error', 0) > 0 %} has-err{% endif %}" data-triage-tab="error">
+        Fehler <span class="triage-tab-count" data-triage-count="error">{{ tc.get('error', 0) }}</span>
+      </a>
+      <a href="/tracks" class="triage-tab {% if not active_triage and not filters.status and not filters.adopted and not filters.quality %}active{% endif %}" data-triage-tab="">
+        Alle <span class="triage-tab-count" data-triage-count="all">{{ tc.get('all', 0) }}</span>
+      </a>
+    </nav>
+    <div class="triage-tab-aux">
+      <a href="/digest/durchhoeren" class="btn-page btn-xs">Stream-Durchhören &rarr;</a>
+      {% if tc.get('quarantine', 0) > 0 %}
+      <a href="/rejected" class="badge badge-warn">Quarantäne ({{ tc.get('quarantine', 0) }})</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <section class="pipeline-bar" id="pipeline-bar" aria-label="Pipeline-Fortschritt"
+           data-active-jobs="{{ pj_pending + pj_running }}">
+    <div class="pipeline-row">
+      <div class="pipeline-metrics">
+        <span class="pipeline-ws {% if pj and pj.workstation_active %}is-active{% endif %}" id="pipeline-ws-state">
+          <span class="pipeline-dot" aria-hidden="true"></span>
+          <span id="pipeline-ws-label">{% if pj and pj.workstation_active %}Workstation aktiv{% else %}Workstation Standby{% endif %}</span>
+        </span>
+        <span>Offen: <strong class="mono" data-pipeline-count="pending">{{ pj_pending }}</strong></span>
+        <span>Aktiv: <strong class="mono" data-pipeline-count="running">{{ pj_running }}</strong></span>
+        <span>Fertig: <strong class="mono ok" data-pipeline-count="completed">{{ pj_completed }}</strong></span>
+        <span>Fehler: <strong class="mono {% if pj_failed > 0 %}warn{% endif %}" data-pipeline-count="failed">{{ pj_failed }}</strong></span>
+        <progress id="pipeline-progress" class="pipeline-progress"
+                  value="{{ pj_completed }}" max="{{ pj_total if pj_total > 0 else 1 }}"
+                  aria-label="Pipeline-Fortschritt"></progress>
+      </div>
+      <div class="pipeline-actions">
+        <button type="button" class="btn-page btn-xs" id="triage-gpu-wake">Workstation starten</button>
+        <button type="button" class="btn-page btn-xs" id="triage-rb-sync">Rekordbox-XML sync</button>
+      </div>
+    </div>
+
+    {% if failed_jobs %}
+    <details class="pipeline-errors" id="pipeline-failed-box" open>
+      <summary>Fehlgeschlagene Pipeline-Jobs ({{ failed_jobs|length }})</summary>
+      <ul class="pipeline-error-list" id="pipeline-failed-list">
+        {% for job in failed_jobs %}
+        <li class="pipeline-error-item" data-failed-job-row="{{ job.id }}">
+          <div class="pipeline-error-info">
+            <span class="badge badge-err">{{ job.job_type }}</span>
+            <strong>{{ job.artist or "—" }} – {{ job.title or ("Track #" ~ job.track_id) }}</strong>
+            {% if job.error %}
+            <span class="pipeline-error-msg" title="{{ job.error }}">{{ job.error }}</span>
+            {% endif %}
+          </div>
+          <button type="button" class="btn-page btn-xs job-retry-btn" data-job-retry="{{ job.id }}">↻ Retry</button>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+  </section>
+</div>
+
+<script>
+  (function() {
+    var bar = document.getElementById('pipeline-bar');
+    if (!bar) { return; }
+    var pollTimer = null;
+
+    function updatePipelineUI(data) {
+      if (!data || !data.ok) { return; }
+      var jobs = data.jobs || {};
+      var counts = data.triage_counts || {};
+
+      ['unreviewed', 'approved', 'processing', 'ready', 'error', 'all'].forEach(function(key) {
+        var el = document.querySelector('[data-triage-count="' + key + '"]');
+        if (el && typeof counts[key] === 'number') {
+          el.textContent = String(counts[key]);
+        }
+      });
+      var errTab = document.querySelector('[data-triage-tab="error"]');
+      if (errTab && typeof counts.error === 'number') {
+        errTab.classList.toggle('has-err', counts.error > 0);
+      }
+
+      ['pending', 'running', 'completed', 'failed'].forEach(function(key) {
+        var el = bar.querySelector('[data-pipeline-count="' + key + '"]');
+        if (el && typeof jobs[key] === 'number') {
+          el.textContent = String(jobs[key]);
+          if (key === 'failed') {
+            el.classList.toggle('warn', jobs[key] > 0);
+          }
+        }
+      });
+
+      var prog = document.getElementById('pipeline-progress');
+      if (prog) {
+        var total = (jobs.pending || 0) + (jobs.running || 0) + (jobs.completed || 0) + (jobs.failed || 0);
+        prog.max = total > 0 ? total : 1;
+        prog.value = jobs.completed || 0;
+      }
+
+      var wsWrap = document.getElementById('pipeline-ws-state');
+      var wsLabel = document.getElementById('pipeline-ws-label');
+      if (wsWrap && wsLabel) {
+        var active = Boolean(jobs.workstation_active);
+        wsWrap.classList.toggle('is-active', active);
+        wsLabel.textContent = active ? 'Workstation aktiv' : 'Workstation Standby';
+      }
+
+      var inFlight = (jobs.pending || 0) + (jobs.running || 0);
+      bar.dataset.activeJobs = String(inFlight);
+      if (inFlight <= 0 && pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    async function refreshPipelineSummary() {
+      if (document.hidden) { return; }
+      try {
+        var resp = await fetch('/api/pipeline/summary', { credentials: 'same-origin' });
+        if (!resp.ok) { return; }
+        var data = await resp.json();
+        updatePipelineUI(data);
+      } catch (_) {}
+    }
+
+    function ensurePolling() {
+      if (pollTimer) { return; }
+      pollTimer = setInterval(refreshPipelineSummary, 10000);
+    }
+
+    if (parseInt(bar.dataset.activeJobs || '0', 10) > 0) {
+      ensurePolling();
+    }
+
+    document.addEventListener('click', async function(e) {
+      var btn = e.target && e.target.closest ? e.target.closest('[data-job-retry]') : null;
+      if (!btn) { return; }
+      var jobId = btn.getAttribute('data-job-retry');
+      if (!jobId) { return; }
+      btn.disabled = true;
+      try {
+        var resp = await fetch('/api/jobs/' + encodeURIComponent(jobId) + '/retry', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: '{}',
+        });
+        var data = await resp.json().catch(function() { return {}; });
+        if (!resp.ok || !data.ok) {
+          throw new Error(data.error || ('HTTP ' + resp.status));
+        }
+        var row = btn.closest('[data-failed-job-row]');
+        if (row) {
+          row.remove();
+        }
+        if (typeof showToast === 'function') {
+          showToast('Job #' + jobId + ' erneut eingereiht', 'ok');
+        }
+        ensurePolling();
+        refreshPipelineSummary();
+      } catch (err) {
+        btn.disabled = false;
+        if (typeof showToast === 'function') {
+          showToast('Retry fehlgeschlagen: ' + (err.message || 'Fehler'), 'err');
+        }
+      }
+    });
+
+    var wakeBtn = document.getElementById('triage-gpu-wake');
+    if (wakeBtn) {
+      wakeBtn.addEventListener('click', async function() {
+        wakeBtn.disabled = true;
+        try {
+          var r = await fetch('/api/gpu-wake', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: '{}',
+          });
+          var d = await r.json().catch(function() { return {}; });
+          if (typeof showToast === 'function') {
+            showToast(r.ok ? ('Workstation: ' + (d.status || 'gestartet')) : (d.error || 'Weckruf fehlgeschlagen'), r.ok ? 'ok' : 'err');
+          }
+          if (r.ok) { ensurePolling(); refreshPipelineSummary(); }
+        } catch (_) {
+          if (typeof showToast === 'function') { showToast('Workstation nicht erreichbar', 'err'); }
+        } finally {
+          wakeBtn.disabled = false;
+        }
+      });
+    }
+
+    var syncBtn = document.getElementById('triage-rb-sync');
+    if (syncBtn) {
+      syncBtn.addEventListener('click', async function() {
+        syncBtn.disabled = true;
+        try {
+          var r = await fetch('/api/rekordbox/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: '{}',
+          });
+          var d = await r.json().catch(function() { return {}; });
+          if (typeof showToast === 'function') {
+            showToast(r.ok ? 'Rekordbox-XML aktualisiert' : (d.error || 'XML-Sync fehlgeschlagen'), r.ok ? 'ok' : 'err');
+          }
+        } catch (_) {
+          if (typeof showToast === 'function') { showToast('XML-Sync fehlgeschlagen', 'err'); }
+        } finally {
+          syncBtn.disabled = false;
+        }
+      });
+    }
+  })();
+</script>

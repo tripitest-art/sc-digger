@@ -126,7 +126,7 @@
   </div>
 
   <div class="meta dh-shortcuts">
-    Tastatursteuerung: <code>1</code> Like &middot; <code>2</code> Dislike &middot; <code>3</code> Später &middot; <code>&darr;</code> / <code>j</code> Weiter &middot; <code>&uarr;</code> / <code>k</code> Zurück &middot; <code>Leertaste</code> Abspielen/Pause &middot; <code>Enter</code> Details
+    Tastatursteuerung: <code>1</code> / <code>A</code> Like &middot; <code>2</code> / <code>X</code> Dislike &middot; <code>3</code> / <code>S</code> Später &middot; <code>&darr;</code> / <code>j</code> Weiter &middot; <code>&uarr;</code> / <code>k</code> Zurück &middot; <code>&larr;</code> / <code>&rarr;</code> ±5 s &middot; <code>Leertaste</code> Abspielen/Pause &middot; <code>Enter</code> Details
   </div>
   {% else %}
   <div class="empty-state dh-empty">
@@ -271,15 +271,21 @@
       } else if (e.key === 'ArrowUp' || e.key === 'k') {
         e.preventDefault();
         window.prevTrack();
-      } else if (e.key === '1') {
+      } else if (e.key === '1' || e.key === 'a' || e.key === 'A' || e.key === '+') {
         e.preventDefault();
         rateCurrent('like');
-      } else if (e.key === '2') {
+      } else if (e.key === '2' || e.key === 'x' || e.key === 'X' || e.key === '-') {
         e.preventDefault();
         rateCurrent('dislike');
-      } else if (e.key === '3') {
+      } else if (e.key === '3' || e.key === 's' || e.key === 'S') {
         e.preventDefault();
         rateCurrent('later');
+      } else if (e.key === 'ArrowRight' && audio && isFinite(audio.duration)) {
+        e.preventDefault();
+        audio.currentTime = Math.min(audio.duration, (audio.currentTime || 0) + 5);
+      } else if (e.key === 'ArrowLeft' && audio) {
+        e.preventDefault();
+        audio.currentTime = Math.max(0, (audio.currentTime || 0) - 5);
       } else if (e.key === ' ') {
         e.preventDefault();
         togglePlay();
