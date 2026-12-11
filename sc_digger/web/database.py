@@ -13,6 +13,7 @@ beide werfen nie (Rückgabe ``False`` bei ungültigem Wert oder DB-Fehler).
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import re
 import sqlite3
@@ -27,6 +28,7 @@ from ..db import TrackDB, TrackRecord
 from ..dj_export import Entry
 from ..embeddings import unpack_vector
 from ..fingerprint import decode_fingerprint, duplicate_groups
+from ..redact import redact
 from ..similarity import (
     EmbeddingCandidate,
     SimilarCandidate,
@@ -104,14 +106,19 @@ def _trackdb_init(self: TrackDB, db_path: str | Path, *args: Any, **kwargs: Any)
 TrackDB.__init__ = _trackdb_init  # type: ignore[assignment]
 
 
-# Spalten, die ein Suchtreffer an die Oberfläche liefert (bewusst ohne Audio-Fingerprint
-# und Qualitätsdetails; die gehören nicht in eine Listenansicht).
+# Spalten, die ein Suchtreffer an die Oberfläche liefert (bewusst ohne rohen Audio-Fingerprint).
 _TRACK_COLUMNS = (
     "id", "path", "artist", "title", "format", "bitrate_kbps", "cutoff_hz",
-    "quality_status", "bpm", "key_camelot", "key_name", "status", "adopted_at",
-    "feedback", "source_url", "created_at", "updated_at", "rb_play_count",
-    "breakdown_ratio", "taste_score", "energy",
+    "quality_status", "quality_details", "bpm", "key_camelot", "key_name",
+    "lufs", "true_peak_dbfs", "loudness_range_lu", "duration", "rb_cues",
+    "sc_id", "status", "adopted_at", "feedback", "source_url", "created_at",
+    "updated_at", "rb_play_count", "breakdown_ratio", "taste_score", "energy",
 )
+
+# Feste Filter-Tabs der Triage-Ansicht (Slice 1).
+TRIAGE_TABS: tuple[str, ...] = ("unreviewed", "approved", "processing", "ready", "error")
+
+_ERROR_QUALITY_STATUSES = ("fake_transcode", "clipped", "corrupt")
 
 # Erlaubte Sortierfelder für Tracks (Issue #427); DIGEST_SORT_FIELDS kommt aus common.py.
 TRACK_SORT_FIELDS = ("artist", "title", "bpm", "key_camelot", "quality", "status", "taste")
@@ -168,13 +175,18 @@ def _sc_id_from_path(path: str | None) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _feedback_values(db: sqlite3.Connection, paths: list[str]) -> dict[int, str]:
-    """Aktuelle ``sc_feedback``-Werte zu den SoundCloud-IDs der übergebenen Dateipfade.
+def _feedback_values(
+    db: sqlite3.Connection, paths: list[str], extra_sc_ids: list[int] | None = None
+) -> dict[int, str]:
+    """Aktuelle ``sc_feedback``-Werte zu den SoundCloud-IDs der übergebenen Tracks.
 
     Rein lesend. Fehlt die Tabelle oder schlägt die Abfrage fehl, kommt ein leeres Ergebnis
     zurück – die Track-Liste soll an einem fehlenden Feedback-Index nicht scheitern.
     """
-    ids = [sc for sc in (_sc_id_from_path(p) for p in paths) if sc is not None]
+    ids_set = {sc for sc in (_sc_id_from_path(p) for p in paths) if sc is not None}
+    if extra_sc_ids:
+        ids_set.update(int(sc) for sc in extra_sc_ids if sc is not None)
+    ids = sorted(ids_set)
     if not ids:
         return {}
     try:
@@ -285,10 +297,267 @@ def _seit_datum(raw: str | None) -> str | None:
     return f"{parsed.isoformat()} 00:00:00"
 
 
+def _parse_json_dict(raw: Any) -> dict[str, Any] | None:
+    """Parst ein JSON-Objekt (z. B. ``quality_details``) fehlertolerant."""
+    if isinstance(raw, dict):
+        return raw
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _parse_cues(raw: Any) -> list[dict[str, Any]]:
+    """Parst ``rb_cues`` (JSON-Liste von Cue-Objekten) fehlertolerant."""
+    if isinstance(raw, list):
+        entries = raw
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return []
+        entries = parsed if isinstance(parsed, list) else []
+    else:
+        return []
+    result: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        t = entry.get("time")
+        if t is None:
+            t = entry.get("start")
+        if isinstance(t, (int, float)) and not isinstance(t, bool):
+            result.append({
+                "name": str(entry.get("name") or entry.get("label") or ""),
+                "time": float(t),
+                "type": str(entry.get("type") or ""),
+                "num": entry.get("num"),
+            })
+    result.sort(key=lambda c: c["time"])
+    return result
+
+
+def _jobs_by_track(db: sqlite3.Connection, track_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+    """Neuester Job je ``(track_id, job_type)`` für die übergebenen Tracks (rein lesend)."""
+    if not track_ids or not _table_exists(db, "jobs"):
+        return {}
+    try:
+        placeholders = ",".join("?" for _ in track_ids)
+        rows = db.execute(
+            f"SELECT id, track_id, job_type, status, error, updated_at "
+            f"FROM jobs WHERE track_id IN ({placeholders}) ORDER BY id DESC",
+            track_ids,
+        ).fetchall()
+    except sqlite3.Error:
+        return {}
+
+    by_track: dict[int, list[dict[str, Any]]] = {tid: [] for tid in track_ids}
+    seen_pairs: set[tuple[int, str]] = set()
+    for row in rows:
+        tid = int(row["track_id"])
+        jtype = str(row["job_type"] or "")
+        key = (tid, jtype)
+        if key in seen_pairs:
+            continue
+        seen_pairs.add(key)
+        by_track.setdefault(tid, []).append({
+            "id": int(row["id"]),
+            "job_type": jtype,
+            "status": str(row["status"] or ""),
+            "error": redact(str(row["error"])) if row["error"] else None,
+            "updated_at": str(row["updated_at"]) if row["updated_at"] else None,
+        })
+    return by_track
+
+
+def _pipeline_state(item: dict[str, Any], jobs: list[dict[str, Any]]) -> str:
+    """Verdichteter Post-Processing-Zustand eines Tracks: error | processing | ready | pending."""
+    if (
+        item.get("status") == "rejected"
+        or item.get("quality_status") in _ERROR_QUALITY_STATUSES
+        or any(j.get("status") == "failed" for j in jobs)
+    ):
+        return "error"
+    if any(j.get("status") in ("pending", "running") for j in jobs):
+        return "processing"
+    if (
+        item.get("status") in ("inbox", "archive")
+        and item.get("quality_status") == "ok"
+        and item.get("bpm") is not None
+        and bool(item.get("key_camelot"))
+    ):
+        return "ready"
+    return "pending"
+
+
+def _duplicate_map_from_cache(cache_path: str | Path | None) -> dict[int, dict[str, Any]]:
+    """Liest Duplikat-Treffer je ``track_id`` aus ``duplicate_groups.json`` ohne Neuberechnung."""
+    if not cache_path:
+        return {}
+    p = Path(cache_path)
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    groups = data.get("groups") if isinstance(data, dict) else None
+    if not isinstance(groups, list):
+        return {}
+
+    dup_map: dict[int, dict[str, Any]] = {}
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        tracks_list = group.get("tracks")
+        if not isinstance(tracks_list, list) or len(tracks_list) < 2:
+            continue
+        group_ids = [
+            int(t["id"])
+            for t in tracks_list
+            if isinstance(t, dict) and isinstance(t.get("id"), int) and not isinstance(t.get("id"), bool)
+        ]
+        if len(group_ids) < 2:
+            continue
+        group_sim = group.get("similarity")
+        for t in tracks_list:
+            if not isinstance(t, dict):
+                continue
+            tid = t.get("id")
+            if not isinstance(tid, int) or isinstance(tid, bool):
+                continue
+            partners = [other for other in group_ids if other != tid]
+            sim = t.get("similarity", group_sim)
+            sim_val = float(sim) if isinstance(sim, (int, float)) and not isinstance(sim, bool) else None
+            existing = dup_map.get(tid)
+            if existing is None or len(partners) > existing["duplicate_count"]:
+                dup_map[tid] = {
+                    "duplicate_count": len(partners),
+                    "duplicate_score": sim_val,
+                }
+    return dup_map
+
+
+def _triage_sql_clause(
+    triage: str,
+    available: set[str],
+    has_jobs: bool,
+    has_feedback: bool,
+) -> str | None:
+    """SQL-Bedingung für einen Triage-Filter-Tab (schematolerant, ohne Parameter)."""
+    has_sc_id = "sc_id" in available
+    has_fb_col = "feedback" in available
+    has_q = "quality_status" in available
+
+    if triage == "unreviewed":
+        parts = ["tracks.status = 'inbox'"]
+        if has_fb_col:
+            parts.append("(tracks.feedback IS NULL OR tracks.feedback = '')")
+        if has_feedback and has_sc_id:
+            parts.append(
+                "NOT EXISTS (SELECT 1 FROM sc_feedback sf "
+                "WHERE sf.sc_id = tracks.sc_id AND sf.value IN ('like', 'dislike', 'later'))"
+            )
+        return " AND ".join(parts)
+
+    if triage == "approved":
+        like_parts: list[str] = []
+        if has_fb_col:
+            like_parts.append("tracks.feedback = 'like'")
+        if has_feedback and has_sc_id:
+            like_parts.append(
+                "EXISTS (SELECT 1 FROM sc_feedback sf "
+                "WHERE sf.sc_id = tracks.sc_id AND sf.value = 'like')"
+            )
+        if not like_parts:
+            return "1 = 0"
+        return f"tracks.status = 'inbox' AND ({' OR '.join(like_parts)})"
+
+    if triage == "processing":
+        if not has_jobs:
+            return "1 = 0"
+        return (
+            "EXISTS (SELECT 1 FROM jobs j "
+            "WHERE j.track_id = tracks.id AND j.status IN ('pending', 'running'))"
+        )
+
+    if triage == "ready":
+        parts = [
+            "tracks.status = 'inbox'",
+            "tracks.bpm IS NOT NULL",
+            "tracks.key_camelot IS NOT NULL AND tracks.key_camelot != ''",
+        ]
+        if has_q:
+            parts.append("tracks.quality_status = 'ok'")
+        if has_jobs:
+            parts.append(
+                "NOT EXISTS (SELECT 1 FROM jobs j "
+                "WHERE j.track_id = tracks.id AND j.status IN ('pending', 'running', 'failed'))"
+            )
+        return " AND ".join(parts)
+
+    if triage == "error":
+        err_parts = ["tracks.status = 'rejected'"]
+        if has_q:
+            err_parts.append("tracks.quality_status IN ('fake_transcode', 'clipped', 'corrupt')")
+        if has_jobs:
+            err_parts.append(
+                "EXISTS (SELECT 1 FROM jobs j "
+                "WHERE j.track_id = tracks.id AND j.status = 'failed')"
+            )
+        return f"({' OR '.join(err_parts)})"
+
+    return None
+
+
+def query_triage_counts(
+    track_db_path: str | Path,
+    state_db_path: str | Path | None = None,
+) -> dict[str, int]:
+    """Zählt Tracks je Triage-Tab sowie Quarantäne-Einträge (rein lesend, wirft nie)."""
+    counts = {tab: 0 for tab in TRIAGE_TABS}
+    counts["quarantine"] = 0
+    counts["all"] = 0
+
+    try:
+        with closing(_connect_readonly(track_db_path)) as db:
+            if _table_exists(db, "tracks"):
+                available = {
+                    row["name"] for row in db.execute("PRAGMA table_info(tracks)").fetchall()
+                }
+                has_jobs = _table_exists(db, "jobs")
+                has_feedback = _table_exists(db, "sc_feedback")
+                counts["all"] = int(db.execute("SELECT COUNT(*) FROM tracks").fetchone()[0])
+                for tab in TRIAGE_TABS:
+                    clause = _triage_sql_clause(tab, available, has_jobs, has_feedback)
+                    if clause:
+                        counts[tab] = int(
+                            db.execute(f"SELECT COUNT(*) FROM tracks WHERE {clause}").fetchone()[0]
+                        )
+    except (sqlite3.Error, OSError):
+        pass
+
+    if state_db_path:
+        try:
+            with closing(_connect_readonly(state_db_path)) as sdb:
+                if _table_exists(sdb, "rejected"):
+                    counts["quarantine"] = int(
+                        sdb.execute("SELECT COUNT(*) FROM rejected").fetchone()[0]
+                    )
+        except (sqlite3.Error, OSError):
+            pass
+
+    return counts
+
+
 def query_tracks(
     db_path: str | Path,
     *,
     status: str | None = None,
+    triage: str | None = None,
     search: str | None = None,
     tag: str | None = None,
     bpm_min: float | None = None,
@@ -303,6 +572,7 @@ def query_tracks(
     descending: bool = False,
     limit: int = DEFAULT_LIMIT,
     offset: int = 0,
+    duplicate_cache_path: str | Path | None = None,
 ) -> TrackSearchResult:
     """Filtert Tracks aus der Datenbank, sortiert nach ``id`` aufsteigend.
 
@@ -372,9 +642,9 @@ def query_tracks(
         params.append(norm_tag)
 
     from_clause = "tracks JOIN track_tags ON track_tags.track_id = tracks.id" if norm_tag else "tracks"
-    clause_sql = f" WHERE {' AND '.join(where)}" if where else ""
     limit = max(0, min(int(limit), MAX_LIMIT))
     offset = max(0, int(offset))
+    triage_norm = triage.strip().lower() if isinstance(triage, str) and triage.strip() else None
 
     try:
         with closing(_connect_readonly(db_path)) as db:
@@ -393,6 +663,16 @@ def query_tracks(
                 return TrackSearchResult()
             if since_ts is not None and "created_at" not in available:
                 return TrackSearchResult()
+            if triage_norm in TRIAGE_TABS:
+                triage_clause = _triage_sql_clause(
+                    triage_norm,
+                    available,
+                    _table_exists(db, "jobs"),
+                    _table_exists(db, "sc_feedback"),
+                )
+                if triage_clause:
+                    where.append(f"({triage_clause})")
+            clause_sql = f" WHERE {' AND '.join(where)}" if where else ""
             total = int(db.execute(
                 f"SELECT COUNT(*) FROM {from_clause}{clause_sql}", params
             ).fetchone()[0])
@@ -413,12 +693,19 @@ def query_tracks(
                 [*params, limit, offset],
             ).fetchall()
             paths = [str(row["path"] or "") for row in rows]
-            feedback_map = _feedback_values(db, paths)
-            snapshot_map = _snapshot_values(
-                db,
-                [sc for sc in (_sc_id_from_path(p) for p in paths) if sc is not None],
-            )
+            row_sc_ids = [
+                int(row["sc_id"])
+                for row in rows
+                if "sc_id" in row.keys() and row["sc_id"] is not None
+            ]
+            feedback_map = _feedback_values(db, paths, extra_sc_ids=row_sc_ids)
+            all_sc_ids = list({
+                *row_sc_ids,
+                *(sc for sc in (_sc_id_from_path(p) for p in paths) if sc is not None),
+            })
+            snapshot_map = _snapshot_values(db, all_sc_ids)
             track_ids = [int(row["id"]) for row in rows if "id" in row.keys() and row["id"] is not None]
+            jobs_map = _jobs_by_track(db, track_ids)
             tags_map: dict[int, list[str]] = {tid: [] for tid in track_ids}
             if _table_exists(db, "track_tags") and track_ids:
                 placeholders = ",".join("?" for _ in track_ids)
@@ -430,13 +717,23 @@ def query_tracks(
     except sqlite3.Error:
         return TrackSearchResult()
 
+    dup_map = _duplicate_map_from_cache(duplicate_cache_path)
+
     items: list[dict[str, Any]] = []
     for row in rows:
         item = dict(row)
         item.setdefault("breakdown_ratio", None)
         item.setdefault("taste_score", None)
         item.setdefault("energy", None)
-        sc_id = _sc_id_from_path(item.get("path"))
+        item.setdefault("lufs", None)
+        item.setdefault("true_peak_dbfs", None)
+        item.setdefault("loudness_range_lu", None)
+        item.setdefault("duration", None)
+        item.setdefault("rb_cues", None)
+        item["quality_details"] = _parse_json_dict(item.get("quality_details"))
+        item["cues"] = _parse_cues(item.get("rb_cues"))
+        raw_sc_id = item.get("sc_id")
+        sc_id = int(raw_sc_id) if raw_sc_id is not None else _sc_id_from_path(item.get("path"))
         item["sc_id"] = sc_id
         item["sc_feedback"] = feedback_map.get(sc_id) if sc_id is not None else None
         snapshot = snapshot_map.get(sc_id) if sc_id is not None else None
@@ -444,7 +741,14 @@ def query_tracks(
         item["sc_likes"] = snapshot["likes"] if snapshot else None
         item["sc_reposts"] = snapshot["reposts"] if snapshot else None
         item["sc_comments"] = snapshot["comments"] if snapshot else None
-        item["tags"] = tags_map.get(item.get("id"), [])
+        tid = item.get("id")
+        item["tags"] = tags_map.get(tid, [])
+        track_jobs = jobs_map.get(tid, [])
+        item["jobs"] = track_jobs
+        item["pipeline_state"] = _pipeline_state(item, track_jobs)
+        dup_info = dup_map.get(tid) if isinstance(tid, int) else None
+        item["duplicate_count"] = dup_info["duplicate_count"] if dup_info else 0
+        item["duplicate_score"] = dup_info["duplicate_score"] if dup_info else None
         items.append(item)
     return TrackSearchResult(total=total, items=items)
 
@@ -854,4 +1158,6 @@ from .db_jobs import (  # noqa: E402, F401
     claim_job_for_worker,
     finish_job,
     heartbeat_job,
+    list_failed_jobs,
+    retry_failed_job,
 )

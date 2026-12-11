@@ -39,6 +39,7 @@ from ..database import (
     query_duplicate_groups,
     query_similar_tracks,
     query_tracks,
+    query_triage_counts,
     taste_model_info,
 )
 from ..inbox_cleanup import list_inbox_duplicates, move_inbox_duplicates
@@ -131,6 +132,7 @@ def api_tracks(request: Request):
     result = query_tracks(
         cfg["state"]["track_db_path"],
         status=params.get("status") or None,
+        triage=params.get("triage") or None,
         search=params.get("q") or None,
         tag=params.get("tag") or None,
         bpm_min=_query_float(params.get("bpm_min")),
@@ -144,6 +146,7 @@ def api_tracks(request: Request):
         descending=(direction == "desc"),
         limit=_query_int(params.get("limit"), DEFAULT_LIMIT),
         offset=_query_int(params.get("offset"), 0),
+        duplicate_cache_path=cache_path_for(cfg["state"]["db_path"]),
     )
     return JSONResponse(result.to_dict())
 
@@ -269,6 +272,7 @@ def tracks_page(request: Request):
     filters = {
         "q": params.get("q") or "",
         "status": params.get("status") or "",
+        "triage": params.get("triage") or "",
         "quality": params.get("quality") or "",
         "key_camelot": params.get("key_camelot") or "",
         "bpm_min": params.get("bpm_min") or "",
@@ -290,6 +294,7 @@ def tracks_page(request: Request):
     result = query_tracks(
         cfg["state"]["track_db_path"],
         status=filters["status"] or None,
+        triage=filters["triage"] or None,
         search=filters["q"] or None,
         tag=filters["tag"] or None,
         bpm_min=_query_float(filters["bpm_min"]),
@@ -304,6 +309,7 @@ def tracks_page(request: Request):
         descending=descending,
         limit=page_size,
         offset=offset,
+        duplicate_cache_path=cache_path_for(cfg["state"]["db_path"]),
     )
 
     # Nur Zeilen mit vorhandener lokaler Datei bekommen einen Abspiel-Knopf.
@@ -337,10 +343,15 @@ def tracks_page(request: Request):
 
     total_pages = max(1, (result.total + page_size - 1) // page_size)
     filter_chips = active_filter_chips(
-        filters,
+        {k: v for k, v in filters.items() if k != "triage"},
         limit=page_size,
         sort=sort,
         direction=direction,
+    )
+
+    triage_counts = query_triage_counts(
+        cfg["state"]["track_db_path"],
+        cfg["state"].get("db_path"),
     )
 
     return _render(
@@ -352,6 +363,7 @@ def tracks_page(request: Request):
         total_pages=total_pages,
         filters=filters,
         filter_chips=filter_chips,
+        triage_counts=triage_counts,
         taste_info=taste_model_info(cfg["state"]["track_db_path"]),
         current_sort=sort,
         current_dir=direction,
