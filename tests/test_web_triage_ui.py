@@ -181,3 +181,13 @@ def test_tracks_rendert_sticky_waveform_cue_pills_und_shortcut_overlay(tmp_path:
     assert "jumpToCue" in html
 
 
+def test_startseite_verlinkt_triage_und_fehler_retry(tmp_path: Path):
+    _seed(tmp_path)
+    client = TestClient(create_app(_make_cfg(tmp_path), password=PASSWORD))
+    resp = client.get("/", auth=AUTH)
+    assert resp.status_code == 200
+    assert '/tracks?triage=unreviewed' in resp.text
+    assert '/tracks?triage=error' in resp.text
+
+
+
