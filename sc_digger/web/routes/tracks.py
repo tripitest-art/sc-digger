@@ -6,6 +6,7 @@ import logging
 import math
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -38,6 +39,7 @@ from ..database import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
     _parse_cues,
+    list_failed_jobs,
     query_duplicate_groups,
     query_similar_tracks,
     query_tracks,
@@ -45,6 +47,8 @@ from ..database import (
     taste_model_info,
 )
 from ..inbox_cleanup import list_inbox_duplicates, move_inbox_duplicates
+from ..status import _read_job_summary
+from ..workstation import read_state as read_workstation_state
 
 router = APIRouter()
 
@@ -412,6 +416,9 @@ def tracks_page(request: Request):
         cfg["state"]["track_db_path"],
         cfg["state"].get("db_path"),
     )
+    pipeline_jobs = _read_job_summary(cfg["state"]["track_db_path"], datetime.now(timezone.utc))
+    failed_jobs = list_failed_jobs(cfg["state"]["track_db_path"], limit=10)
+    workstation_state = read_workstation_state(cfg)
 
     return _render(
         "tracks.html",
@@ -423,6 +430,9 @@ def tracks_page(request: Request):
         filters=filters,
         filter_chips=filter_chips,
         triage_counts=triage_counts,
+        pipeline_jobs=pipeline_jobs,
+        failed_jobs=failed_jobs,
+        workstation_state=workstation_state,
         taste_info=taste_model_info(cfg["state"]["track_db_path"]),
         current_sort=sort,
         current_dir=direction,
