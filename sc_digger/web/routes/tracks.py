@@ -19,6 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from ...db import TrackDB, log_activity
 from ...tags import normalize_tag
 from ..audio import resolve_playable_path
+from .. import waveform as waveform_module
 from ..common import (
     _audio_response,
     _connect_readonly,
@@ -36,6 +37,7 @@ from ..duplicates_cache import DuplicateResult, cache_path_for, cached_duplicate
 from ..database import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
+    _parse_cues,
     query_duplicate_groups,
     query_similar_tracks,
     query_tracks,
@@ -221,6 +223,63 @@ def api_audio(request: Request, track_id: int):
     if not track_path:
         return PlainTextResponse("Track nicht gefunden", status_code=404)
     return _audio_response(request, track_path, cfg)
+
+
+@router.get("/api/audio/{track_id}/waveform")
+async def api_audio_waveform(request: Request, track_id: int):
+    """Normalisierte Waveform-Peaks + erkannte Cue-Punkte für den Sticky-Player (Slice 2)."""
+    cfg = request.app.state.cfg
+    track_path: str | None = None
+    raw_cues: str | None = None
+    db_duration: float | None = None
+    try:
+        with closing(_connect_readonly(cfg["state"]["track_db_path"])) as db:
+            if _table_exists(db, "tracks"):
+                cols = {r["name"] for r in db.execute("PRAGMA table_info(tracks)").fetchall()}
+                cues_col = "rb_cues" if "rb_cues" in cols else "NULL AS rb_cues"
+                dur_col = "duration" if "duration" in cols else "NULL AS duration"
+                row = db.execute(
+                    f"SELECT path, {cues_col}, {dur_col} FROM tracks WHERE id = ?",
+                    (track_id,),
+                ).fetchone()
+                if row is not None:
+                    track_path = row["path"]
+                    raw_cues = row["rb_cues"]
+                    db_duration = row["duration"]
+    except sqlite3.Error:
+        track_path = None
+
+    if not track_path:
+        return JSONResponse({"ok": False, "error": "Track nicht gefunden"}, status_code=404)
+
+    resolved = resolve_playable_path(track_path, _playable_roots(cfg))
+    if resolved is None:
+        return JSONResponse({"ok": False, "error": "Track nicht gefunden"}, status_code=404)
+
+    bins = waveform_module.clamp_bins(_query_int(request.query_params.get("bins"), waveform_module.DEFAULT_BINS))
+    cache_dir = waveform_module.cache_dir_for(cfg["state"]["db_path"])
+    result = await run_in_threadpool(
+        waveform_module.get_or_build_waveform,
+        resolved,
+        cache_dir,
+        track_id,
+        bins=bins,
+    )
+    if result is None:
+        return JSONResponse({"ok": False, "error": "Waveform nicht verfügbar"}, status_code=404)
+
+    duration_s = float(db_duration) if db_duration is not None else result.get("duration_s")
+    return JSONResponse(
+        {
+            "ok": True,
+            "track_id": track_id,
+            "bins": result["bins"],
+            "duration_s": duration_s,
+            "peaks": result["peaks"],
+            "cues": _parse_cues(raw_cues),
+        },
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 
 # Freie Tags im Track-Explorer setzen (Issue #675)
