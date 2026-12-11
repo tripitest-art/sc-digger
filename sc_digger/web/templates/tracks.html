@@ -36,6 +36,82 @@
   @media (max-width: 900px) { .card-tracks .table-scroll { max-height: none; } }
   .track-details summary { cursor: pointer; font-size: 0.8em; color: var(--text-muted, inherit); }
   .quality-ok { color: var(--text-muted, inherit); opacity: 0.6; }
+  .quality-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .triage-badge {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    padding: 0.1rem 0.42rem;
+  }
+  .dup-badge {
+    text-decoration: none;
+  }
+  .dup-badge:hover {
+    text-decoration: none;
+    border-color: var(--accent-warn);
+  }
+  .job-pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    margin-top: 0.3rem;
+  }
+  .job-pill {
+    font-family: var(--font-mono);
+    font-size: 0.67rem;
+    padding: 0.08rem 0.38rem;
+  }
+  .job-retry-btn:disabled {
+    opacity: 0.5;
+    cursor: wait;
+  }
+  .pipe-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-right: 0.3rem;
+    vertical-align: middle;
+  }
+  .pipe-dot[data-pipe-state="ready"] { background-color: var(--accent-ok); }
+  .pipe-dot[data-pipe-state="processing"] { background-color: var(--accent-primary); box-shadow: 0 0 6px var(--accent-primary); }
+  .pipe-dot[data-pipe-state="error"] { background-color: var(--accent-err); box-shadow: 0 0 6px var(--accent-err); }
+  .pipe-dot[data-pipe-state="pending"] { background-color: var(--text-dim); }
+  .track-meta-inline {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-left: 0.35rem;
+    vertical-align: middle;
+  }
+  .track-dur {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--text-dim);
+  }
+  @media (max-width: 900px) {
+    .card-tracks tr[data-track-row] {
+      padding: 0.45rem 0.55rem;
+      margin-bottom: 0.7rem;
+    }
+    .card-tracks td {
+      padding: 0.28rem 0.35rem;
+    }
+    .card-tracks .play-btn {
+      min-width: 2.6rem;
+      min-height: 2.3rem;
+      font-size: 0.95rem;
+    }
+    .card-tracks .feedback-btn {
+      min-width: 2.3rem;
+      min-height: 2.3rem;
+    }
+  }
   .similar-panel {
     background-color: var(--bg-card-subtle);
     border: 1px solid var(--border);
@@ -488,10 +564,26 @@
           data-artist="{{ track.artist or '—' }}"
           data-title="{{ track.title or '—' }}"
           data-bpm="{{ track.bpm if track.bpm is not none else '' }}"
-          data-key="{{ track.key_camelot or '' }}">
+          data-key="{{ track.key_camelot or '' }}"
+          data-lufs="{{ '%.1f'|format(track.lufs) if track.lufs is not none else '' }}"
+          data-cutoff-hz="{{ track.cutoff_hz if track.cutoff_hz is not none else '' }}"
+          data-duration="{{ track.duration if track.duration is not none else '' }}"
+          data-pipeline-state="{{ track.pipeline_state or '' }}">
         <td class="sticky-col fw-600" data-label="Artist" data-column="artist">{% if track.sc_id %}<a class="track-link" href="/track/sc/{{ track.sc_id }}">{{ track.artist or "—" }}</a>{% else %}{{ track.artist or "—" }}{% endif %}</td>
         <td class="sticky-col" data-label="Titel" data-column="title">
           <strong>{% if track.sc_id %}<a class="track-link" href="/track/sc/{{ track.sc_id }}">{{ track.title or "—" }}</a>{% else %}{{ track.title or "—" }}{% endif %}</strong>
+          {% if track.duration is not none or (track.cues and track.cues|length > 0) %}
+          <span class="track-meta-inline">
+            {% if track.duration is not none %}
+            {% set dur_m = (track.duration // 60) | int %}
+            {% set dur_s = (track.duration % 60) | int %}
+            <span class="track-dur">{{ dur_m }}:{{ '%02d'|format(dur_s) }}</span>
+            {% endif %}
+            {% if track.cues and track.cues|length > 0 %}
+            <span class="badge badge-purple triage-badge" title="{{ track.cues|length }} erkannte Cue-Punkte">{{ track.cues|length }} Cues</span>
+            {% endif %}
+          </span>
+          {% endif %}
           {# Pfad und Engagement auf Abruf (Issue #625): Die Zeile bleibt einzeilig. #}
           <details class="track-details">
             <summary>Details</summary>
@@ -529,8 +621,15 @@
           </div>
         </td>
         <td class="mono" data-label="Format" data-column="format">
-          {{ track.format or "?" }}
+          {% set qd = track.quality_details if track.quality_details is mapping else {} %}
+          {% set sr_hz = qd.get('sample_rate') or qd.get('sample_rate_hz') %}
+          {% set codec = qd.get('codec') or qd.get('codec_name') %}
+          <span class="{% if track.quality_status == 'corrupt' %}badge badge-err{% endif %}"
+                title="ffprobe{% if codec %}: {{ codec }}{% endif %}{% if sr_hz %} · {{ sr_hz }} Hz{% endif %}">
+            {{ (track.format or "?") | upper }}
+          </span>
           {% if track.bitrate_kbps %}<div class="meta meta-xs">{{ track.bitrate_kbps | round(0) | int }} kbps</div>{% endif %}
+          {% if sr_hz %}<div class="meta meta-xs">{{ (sr_hz / 1000) | round(1) }} kHz{% if codec %} · {{ codec }}{% endif %}</div>{% endif %}
         </td>
         <td class="mono" data-label="BPM" data-column="bpm">
           {% if track.bpm is not none %}{{ track.bpm }}{% else %}—{% endif %}
@@ -544,21 +643,62 @@
           {% else %}—{% endif %}
         </td>
         <td data-label="Qualität" data-column="quality">
-          {% if track.quality_status == "ok" %}
-          <span class="quality-ok" title="Qualität OK" aria-label="Qualität OK">✓</span>
-          {% elif track.quality_status == "clipped" %}
-          <span class="badge badge-warn">Clipped</span>
-          {% elif track.quality_status == "fake_transcode" %}
-          <span class="badge badge-err">Fake-Transcode</span>
-          {% else %}
-          <span class="badge badge-muted">{{ track.quality_status or "unbekannt" }}</span>
-          {% endif %}
+          <div class="quality-badges">
+            {% if track.quality_status == "ok" %}
+            <span class="quality-ok" title="Qualität OK" aria-label="Qualität OK">✓</span>
+            {% elif track.quality_status == "clipped" %}
+            <span class="badge badge-warn">Clipped</span>
+            {% elif track.quality_status == "fake_transcode" %}
+            <span class="badge badge-err">Fake-Transcode</span>
+            {% elif track.quality_status == "corrupt" %}
+            <span class="badge badge-err">Corrupt</span>
+            {% else %}
+            <span class="badge badge-muted">{{ track.quality_status or "unbekannt" }}</span>
+            {% endif %}
+            {% if track.cutoff_hz is not none %}
+            {% set cutoff_khz = (track.cutoff_hz / 1000) | round(1) %}
+            <span class="badge triage-badge {% if track.cutoff_hz >= 18000 %}badge-muted{% elif track.cutoff_hz >= 16000 %}badge-warn{% else %}badge-err{% endif %}"
+                  data-badge="cutoff" title="Spektrum-Cutoff: {{ track.cutoff_hz | round(0) | int }} Hz">
+              {{ cutoff_khz }} kHz
+            </span>
+            {% endif %}
+            {% if track.lufs is not none %}
+            <span class="badge triage-badge {% if track.true_peak_dbfs is not none and track.true_peak_dbfs > 0 %}badge-warn{% else %}badge-info{% endif %}"
+                  data-badge="lufs"
+                  title="Lautheit: {{ '%.1f'|format(track.lufs) }} LUFS{% if track.loudness_range_lu is not none %} · LRA {{ '%.1f'|format(track.loudness_range_lu) }} LU{% endif %}{% if track.true_peak_dbfs is not none %} · Peak {{ '%.1f'|format(track.true_peak_dbfs) }} dBFS{% endif %}">
+              {{ '%.1f'|format(track.lufs) }} LUFS
+            </span>
+            {% endif %}
+            {% if track.duplicate_count and track.duplicate_count > 0 %}
+            <a href="/duplicates" class="badge badge-warn triage-badge dup-badge" data-badge="duplicate"
+               title="Chromaprint-Duplikat-Kandidat ({{ track.duplicate_count }} Partner in /duplicates)">
+              {% if track.duplicate_score is not none %}Dup {{ (track.duplicate_score * 100) | round(0) | int }}%{% else %}Dup ×{{ track.duplicate_count }}{% endif %}
+            </a>
+            {% endif %}
+          </div>
         </td>
         <td data-label="Status" data-column="status">
+          {% if track.pipeline_state %}
+          <span class="pipe-dot" data-pipe-state="{{ track.pipeline_state }}" title="Pipeline: {{ track.pipeline_state }}" aria-hidden="true"></span>
+          {% endif %}
           {% if track.status in ("archive", "inbox", "rejected") %}
           {{ status_badge(track.status) }}
           {% else %}
           <span class="badge badge-muted">{{ track.status or "?" }}</span>
+          {% endif %}
+          {% if track.jobs %}
+          <div class="job-pills">
+            {% for job in track.jobs %}
+            {% if job.status == "completed" %}
+            <span class="badge badge-ok job-pill" title="{{ job.job_type }} erledigt">{{ job.job_type }} ✓</span>
+            {% elif job.status in ("pending", "running") %}
+            <span class="badge badge-info job-pill" title="{{ job.job_type }}: {{ job.status }}">{{ job.job_type }} ⏳</span>
+            {% elif job.status == "failed" %}
+            <span class="badge badge-err job-pill" title="{{ job.error or 'Job fehlgeschlagen' }}">{{ job.job_type }} ✗</span>
+            <button type="button" class="btn-page btn-xs job-retry-btn" data-job-retry="{{ job.id }}" title="Job #{{ job.id }} erneut starten">↻ Retry</button>
+            {% endif %}
+            {% endfor %}
+          </div>
           {% endif %}
         </td>
         <td data-label="" class="mono" data-taste>

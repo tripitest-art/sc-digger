@@ -1,6 +1,7 @@
 """UI-Tests für Slice 3: Status-Filter-Tabs & Pipeline-Fortschrittsleiste auf /tracks."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from sc_digger.models import Config
 from sc_digger.output import State
 from sc_digger.web.app import create_app
 from sc_digger.web.database import save_track_feedback
+from sc_digger.web.duplicates_cache import cache_path_for
 
 ROOT = Path(__file__).resolve().parents[1]
 PASSWORD = "geheim-triage-ui"
@@ -103,3 +105,61 @@ def test_tracks_triage_tab_filtert_html_und_markiert_aktiven_tab(tmp_path: Path)
     assert resp_err.status_code == 200
     assert "BrokenJob" in resp_err.text
     assert 'class="triage-tab active has-err" data-triage-tab="error"' in resp_err.text
+
+
+def test_tracks_rendert_qualitaets_spektrum_lufs_duplikat_und_job_badges(tmp_path: Path):
+    cfg = _make_cfg(tmp_path)
+    tdb = Path(cfg["state"]["track_db_path"])
+    cues_json = json.dumps([
+        {"name": "First Kick", "time": 4.0},
+        {"name": "Drop", "time": 32.0},
+    ])
+    with TrackDB(tdb) as db:
+        t = db.upsert_track(TrackRecord(
+            path="/music/inbox/[3001] Svetec - Peak.flac",
+            mtime=1.0,
+            size=1000,
+            artist="Svetec",
+            title="Peak",
+            format="flac",
+            bitrate_kbps=950.0,
+            cutoff_hz=20400,
+            quality_status=QualityStatus.OK,
+            quality_details={"codec": "flac", "sample_rate": 44100},
+            bpm=155.0,
+            key_camelot="8A",
+            lufs=-8.5,
+            true_peak_dbfs=-0.4,
+            loudness_range_lu=4.1,
+            duration=272.0,
+            rb_cues=cues_json,
+            sc_id=3001,
+            status=TrackStatus.INBOX,
+        ))
+        job = db.enqueue_job(t.id, JobType.EMBEDDING)
+        db.update_job(job.id, JobStatus.FAILED, error="GPU Timeout")
+
+    cache = cache_path_for(cfg["state"]["db_path"])
+    cache.write_text(
+        json.dumps({
+            "signature": "s",
+            "computed_at": "2026-12-11 22:00:00",
+            "groups": [{"count": 2, "similarity": 0.93, "tracks": [{"id": t.id}, {"id": 999}]}],
+        }),
+        encoding="utf-8",
+    )
+
+    client = TestClient(create_app(cfg, password=PASSWORD))
+    resp = client.get("/tracks", auth=AUTH)
+    assert resp.status_code == 200
+    html = resp.text
+
+    assert "44.1 kHz" in html
+    assert "20.4 kHz" in html
+    assert "-8.5 LUFS" in html
+    assert "Dup 93%" in html
+    assert "2 Cues" in html
+    assert "4:32" in html
+    assert "embedding ✗" in html
+    assert f'data-job-retry="{job.id}"' in html
+
