@@ -1,0 +1,298 @@
+{# Waveform-Canvas, Cue-Marker, Cue-Jump-Pills & Shortcut-Overlay für das Sticky-Deck (Triage Slice 5). #}
+<style>
+  .shortcut-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    background: rgba(7, 9, 14, 0.72);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+  }
+  .shortcut-modal-backdrop[hidden] {
+    display: none;
+  }
+  .shortcut-modal {
+    width: min(32rem, 100%);
+    background-color: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 1.25rem 1.4rem;
+    box-shadow: var(--shadow-card);
+  }
+  .shortcut-modal-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.85rem;
+    padding-bottom: 0.6rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .shortcut-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 0.5rem 1rem;
+    font-size: 0.82rem;
+  }
+  .shortcut-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.3rem 0.45rem;
+    border-radius: 6px;
+    background-color: var(--bg-card-subtle);
+  }
+</style>
+
+<div id="shortcut-help-modal" class="shortcut-modal-backdrop" role="dialog" aria-modal="true" aria-label="Tastaturkürzel" hidden>
+  <div class="shortcut-modal">
+    <div class="shortcut-modal-head">
+      <h2 class="card-title m-0">Triage-Tastaturkürzel</h2>
+      <button type="button" class="btn-page btn-xs" id="shortcut-help-close" aria-label="Schließen">✕</button>
+    </div>
+    <div class="shortcut-grid">
+      <div class="shortcut-item"><span>Play / Pause</span><span><span class="kbd">Space</span></span></div>
+      <div class="shortcut-item"><span>Nächster Track</span><span><span class="kbd">J</span> / <span class="kbd">↓</span></span></div>
+      <div class="shortcut-item"><span>Vorheriger Track</span><span><span class="kbd">K</span> / <span class="kbd">↑</span></span></div>
+      <div class="shortcut-item"><span>−15 s / +30 s</span><span><span class="kbd">←</span> / <span class="kbd">→</span></span></div>
+      <div class="shortcut-item"><span>Approve (Like)</span><span><span class="kbd">A</span> / <span class="kbd">+</span></span></div>
+      <div class="shortcut-item"><span>Skip (Später)</span><span><span class="kbd">S</span></span></div>
+      <div class="shortcut-item"><span>Dislike</span><span><span class="kbd">X</span> / <span class="kbd">-</span></span></div>
+      <div class="shortcut-item"><span>Cue-Punkt 1–5</span><span><span class="kbd">1</span>–<span class="kbd">5</span></span></div>
+      <div class="shortcut-item"><span>Rückgängig</span><span><span class="kbd">Z</span></span></div>
+      <div class="shortcut-item"><span>Schnellsuche</span><span><span class="kbd">/</span></span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function() {
+    var canvas = document.getElementById('deck-waveform');
+    var waveWrap = document.getElementById('deck-wave-wrap');
+    var cuePillsEl = document.getElementById('deck-cue-pills');
+    var scrubber = document.getElementById('deck-scrubber');
+    var audio = document.getElementById('deck-audio');
+    if (!canvas || !audio) { return; }
+
+    var ctx = canvas.getContext('2d');
+    var cache = new Map();
+    var currentPeaks = null;
+    var currentCues = [];
+    var currentDuration = 0;
+    var currentTrackId = null;
+    var currentProgress = 0;
+    var dragging = false;
+
+    function cueColor(cue) {
+      var name = String((cue && cue.name) || '').toLowerCase();
+      if (name.indexOf('drop') !== -1) { return '#ef4444'; }
+      if (name.indexOf('kick') !== -1 || name.indexOf('intro') !== -1) { return '#10b981'; }
+      if (name.indexOf('break') !== -1) { return '#3b82f6'; }
+      if (name.indexOf('outro') !== -1) { return '#8b5cf6'; }
+      return '#f59e0b';
+    }
+
+    function fmtCueTime(sec) {
+      if (!isFinite(sec) || sec < 0) { return '0:00'; }
+      var m = Math.floor(sec / 60);
+      var s = Math.floor(sec % 60);
+      return m + ':' + (s < 10 ? '0' : '') + s;
+    }
+
+    function draw() {
+      if (!ctx || !currentPeaks || !currentPeaks.length) { return; }
+      var dpr = window.devicePixelRatio || 1;
+      var rect = canvas.getBoundingClientRect();
+      var w = Math.max(120, Math.floor(rect.width || 320));
+      var h = Math.max(28, Math.floor(rect.height || 40));
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      var n = currentPeaks.length;
+      var step = w / n;
+      var barW = Math.max(1, step - 1);
+      var midY = h / 2;
+      var playX = Math.max(0, Math.min(w, currentProgress * w));
+
+      for (var i = 0; i < n; i++) {
+        var amp = Math.max(0.06, Math.min(1, Number(currentPeaks[i]) || 0));
+        var barH = amp * (h - 6);
+        var x = i * step;
+        ctx.fillStyle = (x + barW <= playX) ? '#3b82f6' : '#334155';
+        ctx.fillRect(x, midY - barH / 2, barW, barH);
+      }
+
+      // Erkannte Cue-Punkte als farbige Marker einzeichnen.
+      var dur = (isFinite(audio.duration) && audio.duration > 0) ? audio.duration : currentDuration;
+      if (dur > 0 && currentCues.length) {
+        for (var c = 0; c < currentCues.length; c++) {
+          var cue = currentCues[c];
+          var cx = Math.max(1, Math.min(w - 1, (cue.time / dur) * w));
+          var col = cueColor(cue);
+          ctx.fillStyle = col;
+          ctx.fillRect(cx - 1, 0, 2, h);
+          ctx.beginPath();
+          ctx.arc(cx, 4, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Playhead-Linie.
+      if (currentProgress > 0 && currentProgress <= 1) {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(Math.max(0, playX - 1), 0, 2, h);
+      }
+      ctx.restore();
+    }
+
+    function renderCuePills() {
+      if (!cuePillsEl) { return; }
+      cuePillsEl.replaceChildren();
+      if (!currentCues.length) { return; }
+      currentCues.slice(0, 5).forEach(function(cue, idx) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cue-jump-pill';
+        btn.dataset.cueIndex = String(idx);
+        var label = cue.name || ('Cue ' + (idx + 1));
+        btn.textContent = '[' + (idx + 1) + '] ' + label + ' ' + fmtCueTime(cue.time);
+        btn.title = 'Springe zu ' + label + ' (' + fmtCueTime(cue.time) + ') – Taste ' + (idx + 1);
+        btn.addEventListener('click', function() {
+          jumpToCue(idx);
+        });
+        cuePillsEl.appendChild(btn);
+      });
+    }
+
+    function jumpToCue(index) {
+      if (index < 0 || index >= currentCues.length) { return; }
+      var target = currentCues[index].time;
+      if (isFinite(target) && target >= 0) {
+        audio.currentTime = target;
+        if (audio.paused) {
+          var p = audio.play();
+          if (p && p.catch) { p.catch(function() {}); }
+        }
+        var dur = (isFinite(audio.duration) && audio.duration > 0) ? audio.duration : currentDuration;
+        if (dur > 0) {
+          currentProgress = Math.max(0, Math.min(1, target / dur));
+          draw();
+        }
+      }
+    }
+
+    function seekFromEvent(e) {
+      var rect = canvas.getBoundingClientRect();
+      if (!rect.width) { return; }
+      var ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      var dur = (isFinite(audio.duration) && audio.duration > 0) ? audio.duration : currentDuration;
+      if (dur > 0) {
+        audio.currentTime = ratio * dur;
+        currentProgress = ratio;
+        draw();
+      }
+    }
+
+    canvas.addEventListener('pointerdown', function(e) {
+      dragging = true;
+      if (canvas.setPointerCapture) {
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      seekFromEvent(e);
+    });
+    canvas.addEventListener('pointermove', function(e) {
+      if (dragging) { seekFromEvent(e); }
+    });
+    canvas.addEventListener('pointerup', function() { dragging = false; });
+    canvas.addEventListener('pointercancel', function() { dragging = false; });
+    window.addEventListener('resize', draw);
+
+    function applyData(data) {
+      if (!data || !Array.isArray(data.peaks) || !data.peaks.length) {
+        currentPeaks = null;
+        currentCues = [];
+        currentDuration = 0;
+        if (waveWrap) { waveWrap.hidden = true; }
+        if (scrubber) { scrubber.hidden = false; }
+        renderCuePills();
+        return;
+      }
+      currentPeaks = data.peaks;
+      currentCues = Array.isArray(data.cues) ? data.cues : [];
+      currentDuration = Number(data.duration_s) || 0;
+      if (waveWrap) { waveWrap.hidden = false; }
+      if (scrubber) { scrubber.hidden = true; }
+      renderCuePills();
+      requestAnimationFrame(draw);
+    }
+
+    async function load(trackId) {
+      var tid = String(trackId || '');
+      currentTrackId = tid;
+      currentProgress = 0;
+      if (!tid) { applyData(null); return; }
+      if (cache.has(tid)) {
+        applyData(cache.get(tid));
+        return;
+      }
+      applyData(null);
+      try {
+        var resp = await fetch('/api/audio/' + encodeURIComponent(tid) + '/waveform?bins=150', {
+          credentials: 'same-origin',
+        });
+        if (!resp.ok) {
+          cache.set(tid, null);
+          return;
+        }
+        var data = await resp.json();
+        cache.set(tid, data);
+        if (currentTrackId === tid) {
+          applyData(data);
+        }
+      } catch (_) {}
+    }
+
+    function setProgress(cur, dur) {
+      var d = (isFinite(dur) && dur > 0) ? dur : currentDuration;
+      currentProgress = (d > 0) ? Math.max(0, Math.min(1, (cur || 0) / d)) : 0;
+      draw();
+    }
+
+    // Shortcut-Hilfe-Modal (? Taste oder Knopf im Deck).
+    var modal = document.getElementById('shortcut-help-modal');
+    var closeBtn = document.getElementById('shortcut-help-close');
+    var helpBtn = document.getElementById('deck-help-btn');
+    function toggleHelp(force) {
+      if (!modal) { return; }
+      var show = (typeof force === 'boolean') ? force : modal.hidden;
+      modal.hidden = !show;
+    }
+    if (closeBtn) { closeBtn.addEventListener('click', function() { toggleHelp(false); }); }
+    if (helpBtn) { helpBtn.addEventListener('click', function() { toggleHelp(); }); }
+    if (modal) {
+      modal.addEventListener('click', function(e) {
+        if (e.target === modal) { toggleHelp(false); }
+      });
+    }
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && modal && !modal.hidden) {
+        toggleHelp(false);
+      }
+    });
+
+    window.TriageWaveform = {
+      load: load,
+      setProgress: setProgress,
+      jumpToCue: jumpToCue,
+      toggleHelp: toggleHelp,
+    };
+  })();
+</script>

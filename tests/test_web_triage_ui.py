@@ -163,3 +163,21 @@ def test_tracks_rendert_qualitaets_spektrum_lufs_duplikat_und_job_badges(tmp_pat
     assert "embedding ✗" in html
     assert f'data-job-retry="{job.id}"' in html
 
+
+def test_tracks_rendert_sticky_waveform_cue_pills_und_shortcut_overlay(tmp_path: Path):
+    _seed(tmp_path)
+    client = TestClient(create_app(_make_cfg(tmp_path), password=PASSWORD))
+    resp = client.get("/tracks", auth=AUTH)
+    assert resp.status_code == 200
+    html = resp.text
+
+    assert 'id="deck-waveform"' in html
+    assert 'id="deck-cue-pills"' in html
+    assert 'id="shortcut-help-modal"' in html
+    assert "window.TriageWaveform" in html
+    assert "rateActiveTrack('like')" in html
+    assert "rateActiveTrack('later')" in html
+    assert "rateActiveTrack('dislike')" in html
+    assert "jumpToCue" in html
+
+

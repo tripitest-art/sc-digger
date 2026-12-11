@@ -295,6 +295,68 @@
     gap: 0.5rem;
     align-items: center;
   }
+  .dj-deck-wave-row {
+    max-width: 1280px;
+    margin: 0.45rem auto 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+  .dj-deck-wave-row[hidden] {
+    display: none;
+  }
+  .deck-waveform {
+    width: 100%;
+    height: 40px;
+    display: block;
+    cursor: pointer;
+    border-radius: 6px;
+    background-color: rgba(16, 20, 29, 0.85);
+    border: 1px solid var(--border);
+    touch-action: none;
+  }
+  .deck-cue-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+  .cue-jump-pill {
+    padding: 0.14rem 0.48rem;
+    font-size: 0.7rem;
+    font-family: var(--font-mono);
+    border-radius: 9999px;
+    background-color: var(--bg-card-subtle);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .cue-jump-pill:hover {
+    color: var(--text-main);
+    border-color: var(--accent-primary);
+  }
+  .dj-deck-triage {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  @media (max-width: 768px) {
+    .dj-deck-bar {
+      padding: 0.5rem 0.75rem;
+    }
+    .dj-deck-inner {
+      gap: 0.45rem;
+    }
+    .dj-deck-shortcuts {
+      display: none;
+    }
+    .dj-deck-btn {
+      min-height: 2.35rem;
+      min-width: 2.35rem;
+    }
+    .deck-waveform {
+      height: 34px;
+    }
+  }
   .kbd {
     display: inline-block;
     padding: 0.1rem 0.38rem;
@@ -811,21 +873,34 @@
       </div>
     </div>
     <div class="dj-deck-controls">
-      <button type="button" class="dj-deck-btn" onclick="deckStepTrack(-1)" title="Vorheriger Track (K)">⏮</button>
+      <button type="button" class="dj-deck-btn" onclick="deckStepTrack(-1)" title="Vorheriger Track (K / ↑)">⏮</button>
       <button type="button" class="dj-deck-btn" onclick="deckSeek(-15)" title="15s zurück (←)">-15s</button>
       <button type="button" id="deck-play-btn" class="dj-deck-btn" onclick="deckTogglePlay()" title="Play/Pause (Space)">⏯</button>
       <button type="button" class="dj-deck-btn" onclick="deckSeek(30)" title="30s vor / Drop-Check (→)">+30s</button>
-      <button type="button" class="dj-deck-btn" onclick="deckStepTrack(1)" title="Nächster Track (J)">⏭</button>
+      <button type="button" class="dj-deck-btn" onclick="deckStepTrack(1)" title="Nächster Track (J / ↓)">⏭</button>
       <input type="range" id="deck-scrubber" class="dj-deck-scrubber" min="0" max="100" value="0" step="0.5">
       <span id="deck-time" class="mono meta deck-time">0:00 / 0:00</span>
     </div>
+    <div class="dj-deck-triage" aria-label="Schnellbewertung">
+      <button type="button" class="dj-deck-btn" onclick="rateActiveTrack('like')" title="Approve / Gefällt mir (A / +)">👍</button>
+      <button type="button" class="dj-deck-btn" onclick="rateActiveTrack('later')" title="Skip / Später (S)">⏳</button>
+      <button type="button" class="dj-deck-btn" onclick="rateActiveTrack('dislike')" title="Dislike / Passt nicht (X / -)">👎</button>
+      <button type="button" id="deck-help-btn" class="dj-deck-btn" title="Tastaturkürzel anzeigen (?)">?</button>
+    </div>
     <div class="dj-deck-shortcuts">
-      <span><span class="kbd">Space</span> Play/Pause</span>
-      <span><span class="kbd">&larr;</span>/<span class="kbd">&rarr;</span> Skip</span>
+      <span><span class="kbd">Space</span> Play</span>
       <span><span class="kbd">J</span>/<span class="kbd">K</span> Track</span>
+      <span><span class="kbd">A</span>/<span class="kbd">S</span>/<span class="kbd">X</span> Triage</span>
+      <span><span class="kbd">1</span>–<span class="kbd">5</span> Cue</span>
     </div>
   </div>
+  <div id="deck-wave-wrap" class="dj-deck-wave-row" hidden>
+    <canvas id="deck-waveform" class="deck-waveform" aria-label="Waveform-Vorschau"></canvas>
+    <div id="deck-cue-pills" class="deck-cue-pills" aria-label="Cue-Punkte"></div>
+  </div>
 </div>
+
+{% include "_triage_waveform.html" %}
 
 <script>
   // Feedback-Rückmeldungen laufen zentral über sendFeedback in base.html:
@@ -1012,8 +1087,10 @@
     const parts = [];
     if (row.dataset.bpm) { parts.push(row.dataset.bpm + ' BPM'); }
     if (row.dataset.key) { parts.push('Key ' + row.dataset.key); }
+    if (row.dataset.lufs) { parts.push(row.dataset.lufs + ' LUFS'); }
     deckMeta.textContent = parts.join(' · ') || 'Lokales Audio';
     if (deckBar) { deckBar.classList.add('visible'); }
+    if (window.TriageWaveform) { window.TriageWaveform.load(activeTrackId); }
     deckAudio.play();
     markActiveRow();
   }
@@ -1046,6 +1123,7 @@
         deckScrubber.value = String((cur / dur) * 100);
       }
       deckTime.textContent = fmtSec(cur) + ' / ' + fmtSec(dur);
+      if (window.TriageWaveform) { window.TriageWaveform.setProgress(cur, dur); }
     });
     if (deckScrubber) {
       deckScrubber.addEventListener('input', () => {
@@ -1365,14 +1443,16 @@
       } else if (e.key === 'ArrowLeft' && activeTrackId !== null) {
         e.preventDefault();
         deckSeek(-15);
-      } else if (e.key === 'j' || e.key === 'J') {
+      } else if (e.key === 'j' || e.key === 'J' || (e.key === 'ArrowDown' && activeTrackId !== null)) {
+        e.preventDefault();
         deckStepTrack(1);
-      } else if (e.key === 'k' || e.key === 'K') {
+      } else if (e.key === 'k' || e.key === 'K' || (e.key === 'ArrowUp' && activeTrackId !== null)) {
+        e.preventDefault();
         deckStepTrack(-1);
-      } else if (e.key === '+') {
+      } else if (e.key === '+' || e.key === 'a' || e.key === 'A') {
         e.preventDefault();
         rateActiveTrack('like');
-      } else if (e.key === '-') {
+      } else if (e.key === '-' || e.key === 'x' || e.key === 'X') {
         e.preventDefault();
         rateActiveTrack('dislike');
       } else if (e.key === 's' || e.key === 'S') {
@@ -1381,6 +1461,12 @@
       } else if (e.key === 'z' || e.key === 'Z') {
         e.preventDefault();
         undoLastFeedback();
+      } else if (e.key >= '1' && e.key <= '5' && activeTrackId !== null && window.TriageWaveform) {
+        e.preventDefault();
+        window.TriageWaveform.jumpToCue(parseInt(e.key, 10) - 1);
+      } else if (e.key === '?' && window.TriageWaveform) {
+        e.preventDefault();
+        window.TriageWaveform.toggleHelp();
       }
     });
   });
