@@ -913,10 +913,15 @@ def query_download_retries(
     return {"total": total, "pending": pending, "failed": failed, "items": items}
 
 
-def dismiss_download_retry(state_db_path: str | Path, sc_id: int) -> bool:
+def dismiss_download_retry(
+    state_db_path: str | Path,
+    sc_id: int,
+    track_db_path: str | Path | None = None,
+) -> bool:
     """Entfernt einen Eintrag aus ``download_retries`` (Verwerfen im Dashboard, #771).
 
-    Legt eine fehlende DB-Datei nicht an und wirft nie.
+    Protokolliert bei Erfolg einen Verlaufseintrag ``dismiss_retry`` in ``activity_log``,
+    sofern ``track_db_path`` existiert. Legt eine fehlende DB-Datei nicht an und wirft nie.
     """
     path = Path(state_db_path)
     if not path.is_file():
@@ -927,6 +932,18 @@ def dismiss_download_retry(state_db_path: str | Path, sc_id: int) -> bool:
                 return False
             cur = db.execute("DELETE FROM download_retries WHERE sc_id = ?", (int(sc_id),))
             db.commit()
-            return cur.rowcount > 0
+            removed = cur.rowcount > 0
     except (sqlite3.Error, OSError, TypeError, ValueError):
         return False
+    if removed and track_db_path:
+        t_path = Path(track_db_path)
+        if t_path.is_file():
+            try:
+                from . import database
+
+                with database.TrackDB(t_path) as tdb:
+                    log_activity(tdb.db, "web", "dismiss_retry", sc_id=int(sc_id))
+                    tdb.db.commit()
+            except (sqlite3.Error, OSError):
+                pass
+    return removed

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
+from sc_digger.db import TrackDB
 from sc_digger.models import Config
 from sc_digger.retry import RetryQueue
 from sc_digger.web.app import create_app
@@ -62,7 +63,10 @@ def test_query_download_retries_sortiert_pending_vor_failed(tmp_path: Path):
 
 def test_api_download_retries_und_dismiss(tmp_path: Path):
     _seed(tmp_path)
-    client = TestClient(create_app(_cfg(tmp_path), password=PASSWORD))
+    cfg = _cfg(tmp_path)
+    with TrackDB(cfg["state"]["track_db_path"]):
+        pass
+    client = TestClient(create_app(cfg, password=PASSWORD))
 
     # Auth-Pflicht
     assert client.get("/api/download-retries").status_code == 401
@@ -80,10 +84,13 @@ def test_api_download_retries_und_dismiss(tmp_path: Path):
         auth=AUTH,
     ).status_code == 403
 
-    # Verwerfen
+    # Verwerfen + Activity-Log
     r_ok = client.post("/api/download-retries/5001/dismiss", headers=SAME_ORIGIN, auth=AUTH)
     assert r_ok.status_code == 200
     assert r_ok.json() == {"ok": True, "sc_id": 5001}
+    with TrackDB(cfg["state"]["track_db_path"]) as tdb:
+        entries = tdb.list_activity(limit=10)
+        assert any(e.action == "dismiss_retry" and e.sc_id == 5001 for e in entries)
 
     # Zweiter Aufruf -> 404
     assert client.post("/api/download-retries/5001/dismiss", headers=SAME_ORIGIN, auth=AUTH).status_code == 404

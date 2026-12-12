@@ -312,7 +312,12 @@ def api_dismiss_download_retry(request: Request, sc_id: int):
     """Verwirft einen Eintrag aus ``download_retries`` (CSRF-geschützt, #771)."""
     if not _same_origin(request):
         return JSONResponse({"ok": False, "error": "Ungültige Herkunft"}, status_code=403)
-    if dismiss_download_retry(request.app.state.cfg["state"]["db_path"], sc_id):
+    state_cfg = request.app.state.cfg["state"]
+    if dismiss_download_retry(
+        state_cfg["db_path"],
+        sc_id,
+        track_db_path=state_cfg.get("track_db_path"),
+    ):
         return JSONResponse({"ok": True, "sc_id": sc_id})
     return JSONResponse({"ok": False, "error": "Eintrag nicht gefunden"}, status_code=404)
 
