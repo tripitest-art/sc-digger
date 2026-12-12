@@ -1161,5 +1161,6 @@ from .db_jobs import (  # noqa: E402, F401
     finish_job,
     heartbeat_job,
     list_failed_jobs,
+    release_job,
     retry_failed_job,
 )

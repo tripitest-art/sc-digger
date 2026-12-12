@@ -153,6 +153,7 @@ def test_create_app_behaelt_alle_routen_und_reihenfolge(tmp_path: Path):
         ("GET", "/api/gpu-wake/status"),
         ("POST", "/api/jobs/claim"),
         ("POST", "/api/jobs/{job_id}/heartbeat"),
+        ("POST", "/api/jobs/{job_id}/release"),
         ("POST", "/api/jobs/{job_id}/complete"),
         ("GET", "/api/jobs/{job_id}/audio"),
         ("POST", "/api/jobs/{job_id}/retry"),
