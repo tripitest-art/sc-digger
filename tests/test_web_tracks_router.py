@@ -168,6 +168,8 @@ def test_create_app_behaelt_alle_routen_und_reihenfolge(tmp_path: Path):
         ("GET", "/kaufliste"),
         ("GET", "/api/rejected"),
         ("GET", "/rejected"),
+        ("GET", "/api/download-retries"),
+        ("POST", "/api/download-retries/{sc_id}/dismiss"),
         ("GET", "/api/kuratoren"),
         ("GET", "/api/kuratoren/kandidaten"),
         ("GET", "/kuratoren"),

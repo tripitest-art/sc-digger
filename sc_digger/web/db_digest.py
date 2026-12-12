@@ -13,6 +13,7 @@ from ..collection import NameIndex, NameKey, name_key, normalize, remixer_tokens
 from ..db import FEEDBACK_VALUES, log_activity
 from ..linksource import normalize_url
 from ..output import State
+from ..redact import redact
 from .common import (
     _AUDIO_EXT,
     DEFAULT_LIMIT,
@@ -853,3 +854,79 @@ def retry_quarantined_track(
                 log_activity(db.db, "web", "retry", sc_id=int(track_id))
                 db.db.commit()
     return removed
+
+
+def query_download_retries(
+    state_db_path: str | Path,
+    *,
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Liest die Download-Retry-Warteschlange (``download_retries`` in ``seen.sqlite``) rein lesend.
+
+    Sortiert ``pending`` vor ``failed``, danach jüngste zuerst. Fehlt die Datei oder
+    die Tabelle, kommt eine leere Struktur ohne Ausnahme zurück (legt nichts an).
+    """
+    empty = {"total": 0, "pending": 0, "failed": 0, "items": []}
+    path = Path(state_db_path)
+    if not path.is_file():
+        return empty
+
+    lim = max(0, min(int(limit), MAX_LIMIT))
+    off = max(0, int(offset))
+    try:
+        with closing(_connect_readonly(path)) as db:
+            if not _table_exists(db, "download_retries"):
+                return empty
+            total = int(db.execute("SELECT COUNT(*) FROM download_retries").fetchone()[0])
+            pending = int(
+                db.execute("SELECT COUNT(*) FROM download_retries WHERE status = 'pending'").fetchone()[0]
+            )
+            failed = int(
+                db.execute("SELECT COUNT(*) FROM download_retries WHERE status = 'failed'").fetchone()[0]
+            )
+            rows = db.execute(
+                "SELECT id, sc_id, url, title, artist, attempts, last_error, status, created_at, updated_at "
+                "FROM download_retries "
+                "ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC, updated_at DESC, id DESC "
+                "LIMIT ? OFFSET ?",
+                (lim, off),
+            ).fetchall()
+    except (sqlite3.Error, OSError):
+        return empty
+
+    items = [
+        {
+            "id": int(r["id"]),
+            "sc_id": int(r["sc_id"]),
+            "url": str(r["url"] or ""),
+            "title": str(r["title"] or ""),
+            "artist": str(r["artist"] or ""),
+            "attempts": int(r["attempts"] or 0),
+            "last_error": redact(str(r["last_error"])) if r["last_error"] else "",
+            "status": str(r["status"] or "pending"),
+            "created_at": str(r["created_at"] or ""),
+            "updated_at": str(r["updated_at"] or ""),
+        }
+        for r in rows
+    ]
+    return {"total": total, "pending": pending, "failed": failed, "items": items}
+
+
+def dismiss_download_retry(state_db_path: str | Path, sc_id: int) -> bool:
+    """Entfernt einen Eintrag aus ``download_retries`` (Verwerfen im Dashboard, #771).
+
+    Legt eine fehlende DB-Datei nicht an und wirft nie.
+    """
+    path = Path(state_db_path)
+    if not path.is_file():
+        return False
+    try:
+        with closing(sqlite3.connect(str(path), timeout=30.0)) as db:
+            if not _table_exists(db, "download_retries"):
+                return False
+            cur = db.execute("DELETE FROM download_retries WHERE sc_id = ?", (int(sc_id),))
+            db.commit()
+            return cur.rowcount > 0
+    except (sqlite3.Error, OSError, TypeError, ValueError):
+        return False

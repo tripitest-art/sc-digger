@@ -95,6 +95,7 @@ from .database import (
     _table_exists,
     get_collection_overview,
     query_digest,
+    query_download_retries,
     query_watched_tracks,
 )
 from .ops import collect_ops
@@ -296,11 +297,12 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
             app.state.cfg["state"]["db_path"],
             days=14,
         )
+        dl_retries_total = query_download_retries(app.state.cfg["state"]["db_path"], limit=0)["total"]
         template = _env.get_template("status.html")
         response = HTMLResponse(template.render(
             snap=snap, overview=overview, editor_available=editor_available, ops=ops, today=today,
             maintenance=maintenance, tagesablauf=tagesablauf, tagesablauf_error=tagesablauf_error,
-            verlauf=verlauf,
+            verlauf=verlauf, download_retries_total=dl_retries_total,
         ))
         response.set_cookie(VISIT_COOKIE, visit_value, max_age=400 * 86400, httponly=True,
                             samesite="lax", path="/")

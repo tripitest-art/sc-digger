@@ -39,6 +39,9 @@
   .uploader-meta { font-size: 0.78rem; margin-top: 0.1rem; }
   .cutoff-meta { font-size: 0.76rem; margin-top: 0.25rem; }
   .rejected-date { white-space: nowrap; font-size: 0.78rem; }
+  .retry-err-text { font-size: 0.78rem; color: var(--text-muted); max-width: 34ch; overflow-wrap: anywhere; }
+  .dismiss-btn { padding: 0.28rem 0.65rem; font-size: 0.78rem; white-space: nowrap; }
+  .dismiss-btn:disabled { opacity: 0.5; cursor: progress; }
 </style>
 {% endblock %}
 
@@ -62,6 +65,71 @@
     nächsten regulären Lauf erneut geladen und geprüft. Hier startet kein Download.
   </p>
 </div>
+
+{% set dl_retries = download_retries if download_retries is defined else None %}
+{% if dl_retries and dl_retries.total > 0 %}
+<section class="card" id="download-retries" aria-label="Download-Wiederholungen">
+  <div class="card-header">
+    <h2 class="card-title m-0">Download-Wiederholungen</h2>
+    <span class="meta">
+      <strong>{{ dl_retries.pending }}</strong> ausstehend &middot;
+      <strong>{{ dl_retries.failed }}</strong> endgültig fehlgeschlagen
+    </span>
+  </div>
+  <p class="meta mt-0 mb-3">
+    Fehlgeschlagene Original-Downloads aus <code>download_retries</code> werden beim nächsten regulären
+    Lauf automatisch erneut versucht. Dauerhaft tote Links lassen sich hier verwerfen.
+  </p>
+  <div class="table-scroll">
+  <table>
+    <thead>
+      <tr>
+        <th>SoundCloud-ID</th>
+        <th>Titel &amp; Artist</th>
+        <th>Status</th>
+        <th>Versuche</th>
+        <th>Letzter Fehler</th>
+        <th>Aktualisiert</th>
+        <th>Aktion</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in dl_retries["items"] %}
+      <tr data-download-retry-row data-sc-id="{{ item.sc_id }}">
+        <td data-label="SoundCloud-ID" class="mono">
+          {{ item.sc_id }}
+          {% set dl_href = item.url if item.url and (item.url.startswith("http://") or item.url.startswith("https://")) else "" %}
+          {% if dl_href %}
+          <div class="mt-02"><a href="{{ dl_href }}" target="_blank" rel="noopener noreferrer" class="btn-page btn-sc-mini">SoundCloud ↗</a></div>
+          {% endif %}
+        </td>
+        <td data-label="Titel &amp; Artist">
+          <strong><a class="track-link" href="/track/sc/{{ item.sc_id }}">{{ item.title or "—" }}</a></strong>
+          <div class="meta uploader-meta">{{ item.artist or "—" }}</div>
+        </td>
+        <td data-label="Status">
+          {% if item.status == "pending" %}
+          <span class="badge badge-warn">Ausstehend</span>
+          {% else %}
+          <span class="badge badge-err">Endgültig fehlgeschlagen</span>
+          {% endif %}
+        </td>
+        <td data-label="Versuche" class="mono">{{ item.attempts }}</td>
+        <td data-label="Letzter Fehler"><span class="retry-err-text">{{ item.last_error or "—" }}</span></td>
+        <td data-label="Aktualisiert" class="mono meta rejected-date">{{ item.updated_at | localtime }}</td>
+        <td data-label="Aktion">
+          <button type="button" class="dismiss-btn" data-dismiss-retry="{{ item.sc_id }}" onclick="dismissDownloadRetry(this)">
+            ✕ Verwerfen
+          </button>
+          <span class="retry-error meta"></span>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
 
 <div class="card">
   <div class="card-header">
@@ -195,6 +263,35 @@
       button.disabled = false;
       if (errorBox) { errorBox.textContent = error.message || 'nicht freigegeben'; }
       showToast("Freigabe fehlgeschlagen", "err");
+    }
+  }
+
+  async function dismissDownloadRetry(button) {
+    const row = button.closest('[data-download-retry-row]');
+    if (!row) { return; }
+    const scId = row.dataset.scId;
+    const errorBox = row.querySelector('.retry-error');
+    if (errorBox) { errorBox.textContent = ''; }
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/download-retries/' + encodeURIComponent(scId) + '/dismiss', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || ('HTTP ' + response.status));
+      }
+      row.querySelectorAll('td').forEach((cell) => { cell.style.opacity = '0.5'; });
+      button.replaceWith(Object.assign(document.createElement('span'), {
+        className: 'retry-ok',
+        textContent: '✓ verworfen',
+      }));
+      showToast("Eintrag aus Download-Warteschlange entfernt", "ok");
+    } catch (error) {
+      button.disabled = false;
+      if (errorBox) { errorBox.textContent = error.message || 'nicht verworfen'; }
+      showToast("Verwerfen fehlgeschlagen", "err");
     }
   }
 </script>
