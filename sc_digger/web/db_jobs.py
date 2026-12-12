@@ -72,6 +72,33 @@ def heartbeat_job(track_db_path: str | Path, job_id: int) -> bool:
         return False
 
 
+def release_job(
+    track_db_path: str | Path,
+    job_id: int,
+    *,
+    error: str | None = None,
+) -> bool:
+    """Stellt einen laufenden Job wieder auf ``pending`` zurück (z. B. bei VRAM-Mangel, #810).
+
+    Nur Jobs im Status ``running`` werden zurückgestellt; ``error`` nimmt optional einen
+    Hinweis auf. Legt eine fehlende DB-Datei nicht an und wirft nie.
+    """
+    if not Path(track_db_path).is_file():
+        return False
+    try:
+        jid = int(job_id)
+        with TrackDB(track_db_path) as db:
+            cur = db.db.execute(
+                "UPDATE jobs SET status = 'pending', error = ?, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ? AND status = 'running'",
+                (error, jid),
+            )
+            db.db.commit()
+            return cur.rowcount == 1
+    except (sqlite3.Error, OSError, TypeError, ValueError):
+        return False
+
+
 def finish_job(
     track_db_path: str | Path,
     job_id: int,
