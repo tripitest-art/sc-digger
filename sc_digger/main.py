@@ -1916,15 +1916,18 @@ def cli() -> None:
             from . import output as _output
             logged("kaufliste", lambda: _output.send_kaufliste(cfg, dry_run=a.dry_run))
         elif a.mode == "requeue":
-            run_requeue_cmd(
-                cfg,
-                timeout_minutes=a.timeout_minutes,
-                failed=a.failed,
-                max_attempts=a.max_attempts,
-                job_type=a.job_type,
-                older_than_minutes=a.older_than_minutes,
-                dry_run=a.dry_run,
-            )
+            if a.failed:
+                run_requeue_cmd(
+                    cfg,
+                    timeout_minutes=a.timeout_minutes,
+                    failed=True,
+                    max_attempts=a.max_attempts,
+                    job_type=a.job_type,
+                    older_than_minutes=a.older_than_minutes,
+                    dry_run=a.dry_run,
+                )
+            else:
+                run_requeue_cmd(cfg, timeout_minutes=a.timeout_minutes)
         elif a.mode == "auto-cues":
             run_auto_cues(
                 cfg,
