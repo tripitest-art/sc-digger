@@ -11,6 +11,7 @@ der GPU) werden über ``handler_map`` eingehängt.
 from __future__ import annotations
 
 import argparse
+import inspect
 import logging
 import os
 import socket
@@ -583,7 +584,15 @@ def main(argv: list[str] | None = None) -> int:
     loop_extra: dict[str, Any] = {}
     if args.idle_exit is not None:
         loop_extra["idle_exit_s"] = args.idle_exit
-    if args.min_vram_gib > 0 and (args.llama_swap_url or Path(args.vram_dir).is_dir()):
+    has_vram_file = (Path(args.vram_dir) / "mem_info_vram_total").is_file()
+    try:
+        sig = inspect.signature(run_worker_loop)
+        accepts_vram_guard = "vram_guard" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        accepts_vram_guard = False
+    if args.min_vram_gib > 0 and accepts_vram_guard and (args.llama_swap_url or has_vram_file):
         def _vram_guard(job: dict[str, Any]) -> tuple[bool, str | None]:
             if str(job.get("job_type") or "") not in _GPU_JOB_TYPES:
                 return True, None

@@ -165,3 +165,32 @@ def test_worker_loop_stellt_job_bei_vollem_vram_auf_pending_statt_failed(tmp_pat
         assert after is not None
         assert after.status == "pending"
         assert after.error is not None and "VRAM" in after.error
+
+
+def test_worker_main_uebergibt_vram_guard_nicht_an_alt_attrappen_oder_ohne_sysfs(
+    tmp_path: Path, monkeypatch
+):
+    """Regressionstest: ein DRM-Ordner ohne mem_info_vram_total oder eine fake_loop ohne
+    vram_guard darf keinen TypeError auslösen (test_issue_395 auf GitHub-Runnern)."""
+    from sc_digger import worker as worker_mod
+
+    empty_drm = tmp_path / "drm_ohne_vram"
+    empty_drm.mkdir()
+    called: list[dict] = []
+
+    def fake_loop(client, job_type=None, poll_interval=5.0, max_jobs=None, handler_map=None, stop_event=None):
+        called.append({"job_type": job_type})
+        return 0
+
+    monkeypatch.setattr(worker_mod, "run_worker_loop", fake_loop)
+    rc = worker_mod.main([
+        "--api-url", "http://127.0.0.1:9999",
+        "--password", "test-pw",
+        "--embedder", "none",
+        "--cue-engine", "local",
+        "--vram-dir", str(empty_drm),
+        "--once",
+    ])
+    assert rc == 0
+    assert called == [{"job_type": "cues"}]
+
