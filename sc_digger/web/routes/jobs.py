@@ -29,6 +29,7 @@ from ..database import (
     heartbeat_job,
     list_failed_jobs,
     query_triage_counts,
+    release_job,
     retry_failed_job,
 )
 from ..status import _read_job_summary
@@ -85,6 +86,32 @@ def api_jobs_heartbeat(request: Request, job_id: int):
     if ct_err is not None:
         return ct_err
     if heartbeat_job(request.app.state.cfg["state"]["track_db_path"], job_id):
+        return JSONResponse({"ok": True})
+    return JSONResponse(
+        {"ok": False, "error": "Job nicht gefunden oder nicht im Status running"},
+        status_code=404,
+    )
+
+
+@router.post("/api/jobs/{job_id}/release")
+async def api_jobs_release(request: Request, job_id: int):
+    """Stellt einen laufenden Job wieder auf ``pending`` zurück (z. B. VRAM-Mangel, #810)."""
+    ct_err = _require_json_content_type(request, allow_empty_body=True)
+    if ct_err is not None:
+        return ct_err
+    raw = await request.body()
+    error_hint: str | None = None
+    if raw.strip():
+        try:
+            payload = json.loads(raw)
+        except Exception:
+            return JSONResponse({"ok": False, "error": "Ungültiges JSON"}, status_code=400)
+        if not isinstance(payload, dict):
+            return JSONResponse({"ok": False, "error": "Ungültiger Payload"}, status_code=400)
+        val = payload.get("error")
+        if val is not None:
+            error_hint = str(val)
+    if release_job(request.app.state.cfg["state"]["track_db_path"], job_id, error=error_hint):
         return JSONResponse({"ok": True})
     return JSONResponse(
         {"ok": False, "error": "Job nicht gefunden oder nicht im Status running"},

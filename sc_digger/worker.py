@@ -17,6 +17,7 @@ import socket
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 import requests
@@ -34,6 +35,107 @@ JobHandler = Callable[[dict[str, Any]], Any]
 HEARTBEAT_INTERVAL_SECONDS = 30.0
 
 _FINISH_STATUSES = ("completed", "failed")
+
+# VRAM-Schutz (Issue #810): verhindert OOM-Abstürze, wenn LLM-Server und GPU-Worker
+# dieselbe AMD-Karte teilen.
+DEFAULT_VRAM_DIR = Path("/sys/class/drm/card0/device")
+DEFAULT_MIN_VRAM_GIB = 4.0
+DEFAULT_UNLOAD_WAIT_S = 10.0
+GIB = 1024 ** 3
+_GPU_JOB_TYPES = frozenset({"cues", "embedding"})
+
+
+def read_free_vram_bytes(vram_dir: Path | str = DEFAULT_VRAM_DIR) -> int | None:
+    """Liest freien VRAM in Bytes aus ``mem_info_vram_{total,used}`` (AMD-sysfs).
+
+    Fehlt eine der Dateien oder ist sie nicht als Ganzzahl lesbar, kommt ``None`` zurück
+    (System ohne AMD-sysfs-VRAM-Anzeige -> Prüfung wird übersprungen). Wirft nie.
+    """
+    base = Path(vram_dir)
+    try:
+        total = int((base / "mem_info_vram_total").read_text(encoding="utf-8").strip())
+        used = int((base / "mem_info_vram_used").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    if total <= 0:
+        return None
+    return max(0, total - used)
+
+
+def unload_llama_swap(
+    base_url: str,
+    *,
+    session: Any | None = None,
+    timeout: float = 10.0,
+) -> bool:
+    """Entlädt laufende Modelle aus llama-swap (Issue #810).
+
+    Probiert zuerst ``GET /unload`` (gemessen gegen llama-swap v279); bei 405 oder
+    nicht-2xx folgt ``POST /api/models/unload`` als Fallback. Wirft nie.
+    """
+    url = str(base_url or "").strip().rstrip("/")
+    if not url:
+        return False
+    client = session if session is not None else requests
+    try:
+        resp = client.get(f"{url}/unload", timeout=timeout)
+        if 200 <= getattr(resp, "status_code", 0) < 300:
+            return True
+    except Exception as exc:  # noqa: BLE001 – Netzfehler darf Worker nicht abstürzen lassen
+        log.warning("llama-swap GET /unload fehlgeschlagen: %s", exc)
+    try:
+        resp = client.post(f"{url}/api/models/unload", timeout=timeout)
+        if 200 <= getattr(resp, "status_code", 0) < 300:
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning("llama-swap POST /api/models/unload fehlgeschlagen: %s", exc)
+    return False
+
+
+def ensure_vram_for_job(
+    *,
+    min_vram_gib: float = DEFAULT_MIN_VRAM_GIB,
+    vram_dir: Path | str = DEFAULT_VRAM_DIR,
+    llama_swap_url: str | None = None,
+    unload_wait_s: float = DEFAULT_UNLOAD_WAIT_S,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    session: Any | None = None,
+    timeout: float = 10.0,
+) -> tuple[bool, str | None]:
+    """Prüft freien VRAM; entlädt bei Bedarf llama-swap-Modelle und misst nach (Issue #810).
+
+    Rückgabe ``(True, None)``, wenn genug VRAM frei ist (oder keine sysfs-Daten vorliegen),
+    sonst ``(False, <Hinweis>)``.
+    """
+    if min_vram_gib <= 0:
+        return True, None
+    free = read_free_vram_bytes(vram_dir)
+    if free is None:
+        return True, None
+
+    needed = int(float(min_vram_gib) * GIB)
+    if free >= needed:
+        return True, None
+
+    log.warning(
+        "Wenig freier VRAM (%.2f GiB frei, benötigt %.1f GiB)",
+        free / GIB,
+        min_vram_gib,
+    )
+    if llama_swap_url:
+        log.info("Entlade laufende llama-swap-Modelle vor GPU-Job …")
+        unload_llama_swap(llama_swap_url, session=session, timeout=timeout)
+        if unload_wait_s > 0:
+            sleep_fn(unload_wait_s)
+        free_after = read_free_vram_bytes(vram_dir)
+        if free_after is not None:
+            free = free_after
+            if free >= needed:
+                log.info("VRAM nach Entladen frei: %.2f GiB", free / GIB)
+                return True, None
+
+    hinweis = f"Zu wenig freier VRAM ({free / GIB:.2f} GiB frei, benötigt {min_vram_gib:.1f} GiB)"
+    return False, hinweis
 
 
 def _hinweis_aus_antwort(response: Any) -> str | None:
@@ -124,6 +226,21 @@ class JobWorkerClient:
             return response.status_code == 200
         except Exception as exc:  # noqa: BLE001 – Netzfehler dürfen den Lauf nicht beenden
             log.debug("Heartbeat für Job %s fehlgeschlagen: %s", job_id, exc)
+            return False
+
+    def release_job(self, job_id: int, *, error: str | None = None) -> bool:
+        """Stellt einen laufenden Job auf ``pending`` zurück (z. B. VRAM voll, #810).
+
+        Wirft nie bei Netzfehlern.
+        """
+        try:
+            payload: dict[str, Any] = {}
+            if error is not None:
+                payload["error"] = error
+            response = self._post(f"/api/jobs/{int(job_id)}/release", payload)
+            return response.status_code == 200
+        except Exception as exc:  # noqa: BLE001 – Netzfehler dürfen den Lauf nicht beenden
+            log.warning("Job %s konnte nicht zurückgestellt werden: %s", job_id, exc)
             return False
 
     def complete_job(
@@ -221,6 +338,7 @@ def run_worker_loop(
     stop_event: Any | None = None,
     idle_exit_s: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    vram_guard: Callable[[dict[str, Any]], tuple[bool, str | None]] | None = None,
 ) -> int:
     """Hauptschleife: Jobs holen, ausführen, Status melden.
 
@@ -278,6 +396,20 @@ def run_worker_loop(
             continue
 
         last_job_at = clock()
+
+        # VRAM-Schutz (Issue #810): Reicht der Platz auch nach Entladen nicht, Job zurück auf
+        # pending statt failed verbrennen und Lauf beenden (nächster Weckruf greift dann).
+        if vram_guard is not None:
+            vram_ok, vram_reason = vram_guard(job)
+            if not vram_ok:
+                log.warning(
+                    "Job %s (%s) zurückgestellt (%s) – Worker beendet Lauf",
+                    job_id,
+                    job.get("job_type"),
+                    vram_reason or "VRAM voll",
+                )
+                client.release_job(job_id, error=vram_reason)
+                break
 
         # Erstes Lebenszeichen sofort: der Job steht nach dem Claim auf "running", und
         # der Server setzt ihn sonst nach seinem Timeout wieder auf "pending".
@@ -366,6 +498,28 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Beenden, wenn so lange kein Job vergeben wurde (Standard: nie)",
     )
     parser.add_argument("--timeout", type=float, default=10.0, help="HTTP-Timeout in Sekunden")
+    parser.add_argument(
+        "--min-vram-gib",
+        type=float,
+        default=DEFAULT_MIN_VRAM_GIB,
+        help="Mindest-VRAM in GiB vor GPU-Jobs (0 = Prüfung aus; Standard: 4.0)",
+    )
+    parser.add_argument(
+        "--llama-swap-url",
+        default=os.environ.get("SC_DIGGER_LLAMA_SWAP_URL"),
+        help="Basis-URL von llama-swap zum Entladen bei VRAM-Mangel (Standard: SC_DIGGER_LLAMA_SWAP_URL)",
+    )
+    parser.add_argument(
+        "--vram-dir",
+        default=str(DEFAULT_VRAM_DIR),
+        help="sysfs-Verzeichnis mit mem_info_vram_{total,used} (Standard: /sys/class/drm/card0/device)",
+    )
+    parser.add_argument(
+        "--unload-wait",
+        type=float,
+        default=DEFAULT_UNLOAD_WAIT_S,
+        help="Wartezeit in Sekunden nach llama-swap-Unload vor erneuter Messung (Standard: 10)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="Debug-Logging")
     return parser
 
@@ -424,10 +578,24 @@ def main(argv: list[str] | None = None) -> int:
             job_type = "cues"
 
     stop_event = threading.Event()
-    # idle_exit_s nur mitgeben, wenn --idle-exit gesetzt ist: Ohne die Option bleibt der Aufruf
-    # unverändert (Standard: nie von selbst beenden), und Attrappen von run_worker_loop in
-    # Tests ohne diesen Parameter laufen weiter.
-    loop_extra = {} if args.idle_exit is None else {"idle_exit_s": args.idle_exit}
+    # idle_exit_s / vram_guard nur mitgeben, wenn konfiguriert: Attrappen von run_worker_loop in
+    # Tests ohne diese Parameter laufen weiter.
+    loop_extra: dict[str, Any] = {}
+    if args.idle_exit is not None:
+        loop_extra["idle_exit_s"] = args.idle_exit
+    if args.min_vram_gib > 0 and (args.llama_swap_url or Path(args.vram_dir).is_dir()):
+        def _vram_guard(job: dict[str, Any]) -> tuple[bool, str | None]:
+            if str(job.get("job_type") or "") not in _GPU_JOB_TYPES:
+                return True, None
+            return ensure_vram_for_job(
+                min_vram_gib=args.min_vram_gib,
+                vram_dir=args.vram_dir,
+                llama_swap_url=args.llama_swap_url,
+                unload_wait_s=args.unload_wait,
+                timeout=args.timeout,
+            )
+
+        loop_extra["vram_guard"] = _vram_guard
     try:
         processed = run_worker_loop(
             client,
