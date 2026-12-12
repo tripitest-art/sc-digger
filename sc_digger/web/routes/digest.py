@@ -16,6 +16,7 @@ from ..common import (
     _env,
     _extract_table_region,
     _query_int,
+    _same_origin,
     mount_router,
     tasks_path,
 )
@@ -24,6 +25,8 @@ from ..database import (
     MAX_LIMIT,
     _connect_readonly,
     _table_exists,
+    dismiss_download_retry,
+    query_download_retries,
     query_rejected_tracks,
     query_store_items,
     query_watched_tracks,
@@ -275,6 +278,7 @@ def rejected_page(request: Request):
         return "/rejected?" + urlencode(query)
 
     total_pages = max(1, (result["total"] + page_size - 1) // page_size)
+    download_retries = query_download_retries(request.app.state.cfg["state"]["db_path"], limit=100)
     template = _env.get_template("rejected.html")
     return HTMLResponse(template.render(
         items=result["items"],
@@ -283,12 +287,39 @@ def rejected_page(request: Request):
         page=offset // page_size + 1,
         total_pages=total_pages,
         filters=filters,
+        download_retries=download_retries,
         prev_url=page_url(max(0, offset - page_size)) if offset > 0 else None,
         next_url=(
             page_url(offset + page_size)
             if offset + page_size < result["total"] else None
         ),
     ))
+
+
+@router.get("/api/download-retries")
+def api_download_retries(request: Request):
+    """Download-Retry-Warteschlange (``download_retries``) als JSON (rein lesend, #771)."""
+    params = request.query_params
+    return JSONResponse(query_download_retries(
+        request.app.state.cfg["state"]["db_path"],
+        limit=_query_int(params.get("limit"), DEFAULT_LIMIT),
+        offset=_query_int(params.get("offset"), 0),
+    ))
+
+
+@router.post("/api/download-retries/{sc_id}/dismiss")
+def api_dismiss_download_retry(request: Request, sc_id: int):
+    """Verwirft einen Eintrag aus ``download_retries`` (CSRF-geschützt, #771)."""
+    if not _same_origin(request):
+        return JSONResponse({"ok": False, "error": "Ungültige Herkunft"}, status_code=403)
+    state_cfg = request.app.state.cfg["state"]
+    if dismiss_download_retry(
+        state_cfg["db_path"],
+        sc_id,
+        track_db_path=state_cfg.get("track_db_path"),
+    ):
+        return JSONResponse({"ok": True, "sc_id": sc_id})
+    return JSONResponse({"ok": False, "error": "Eintrag nicht gefunden"}, status_code=404)
 
 
 @router.get("/api/kuratoren")

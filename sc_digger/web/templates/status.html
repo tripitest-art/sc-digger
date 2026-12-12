@@ -253,6 +253,9 @@
       <a href="/digest?status=open" class="btn-page">{{ icon("search", 14) }} Offene Entdeckungen</a>
       <a href="/mix" class="btn-page">{{ icon("sliders", 14) }} Harmonischer Set-Builder</a>
       <a href="/intake" class="btn-page">{{ icon("upload", 14) }} Dateien hochladen</a>
+      {% if download_retries_total is defined and download_retries_total > 0 %}
+      <a href="/rejected#download-retries" class="btn-page">Download-Wiederholungen ({{ download_retries_total }})</a>
+      {% endif %}
       <button type="button" id="rekordbox-sync" class="btn-page">Rekordbox-XML neu schreiben</button>
       <span id="rekordbox-sync-status" role="status" aria-live="polite"></span>
     </div>
