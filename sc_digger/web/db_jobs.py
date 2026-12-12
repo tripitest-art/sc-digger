@@ -32,6 +32,7 @@ def _job_to_dict(job: JobRecord) -> dict[str, Any]:
         "payload": job.payload,
         "result": job.result,
         "error": job.error,
+        "attempts": job.attempts,
         "created_at": job.created_at,
         "updated_at": job.updated_at,
     }
@@ -155,7 +156,7 @@ def retry_failed_job(track_db_path: str | Path, job_id: int) -> dict[str, Any] |
             if job is None or _job_value(job.status) != "failed":
                 return None
             cur = db.db.execute(
-                "UPDATE jobs SET status = 'pending', error = NULL, result = NULL, "
+                "UPDATE jobs SET status = 'pending', attempts = attempts + 1, error = NULL, result = NULL, "
                 "updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'failed'",
                 (jid,),
             )
