@@ -287,6 +287,13 @@ def default_runners(cfg: Config) -> dict[str, Callable[[], str]]:
         with TrackDB(cfg["state"]["track_db_path"]):
             return run_requeue_cmd(cfg)[:MESSAGE_MAX]
 
+    def requeue_failed_runner() -> str:
+        from ..db import TrackDB
+        from ..main import run_requeue_cmd
+
+        with TrackDB(cfg["state"]["track_db_path"]):
+            return run_requeue_cmd(cfg, failed=True)[:MESSAGE_MAX]
+
     def backup_runner() -> str:
         from ..backup import run_backup_logged
         from ..db import TrackDB
@@ -327,6 +334,7 @@ def default_runners(cfg: Config) -> dict[str, Callable[[], str]]:
         "backfill-bpm": backfill_bpm_runner,
         "backfill-embeddings": backfill_embeddings_runner,
         "requeue": requeue_runner,
+        "requeue-failed": requeue_failed_runner,
         "backup": backup_runner,
         "audit": audit,
         "curator-mining": curator_mining,
@@ -352,6 +360,7 @@ def action_labels() -> dict[str, str]:
         "backfill-bpm": "Alte BPM-Werte neu messen",
         "backfill-embeddings": "Audio-Embeddings einreihen",
         "requeue": "Hängende Jobs zurücksetzen",
+        "requeue-failed": "Fehlgeschlagene Jobs erneut versuchen",
         "backup": "Sicherung erstellen",
         "audit": "Sammlungs-Audit starten",
         "curator-mining": "Kuratoren-Mining starten",

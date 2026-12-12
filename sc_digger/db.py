@@ -1314,6 +1314,49 @@ class TrackDB:
         self.db.commit()
         return cur.rowcount
 
+    def requeue_failed_jobs(
+        self,
+        *,
+        max_attempts: int = 3,
+        job_type: JobType | str | None = None,
+        older_than_minutes: int | None = None,
+        dry_run: bool = False,
+    ) -> int:
+        """Setzt 'failed'-Jobs auf 'pending', zählt attempts hoch, leert error.
+
+        Überspringt Jobs mit ``attempts >= max_attempts`` (sie bleiben ``failed``).
+        ``older_than_minutes=None``: alle; sonst nur Jobs, deren ``updated_at`` älter ist.
+        Bei ``dry_run=True`` wird nur die Anzahl passender Jobs gezählt, ohne zu schreiben.
+        Rückgabe: Anzahl zurückgesetzter (bzw. bei ``dry_run`` passender) Jobs.
+        """
+        jt = job_type.value if isinstance(job_type, Enum) else (str(job_type) if job_type else None)
+        where = ["status = 'failed'", "attempts < ?"]
+        params: list[Any] = [int(max_attempts)]
+        if jt is not None:
+            where.append("job_type = ?")
+            params.append(jt)
+        if older_than_minutes is not None:
+            where.append("datetime(updated_at) < datetime('now', '-' || ? || ' minutes')")
+            params.append(int(older_than_minutes))
+        clause = " AND ".join(where)
+        if dry_run:
+            row = self.db.execute(f"SELECT COUNT(*) FROM jobs WHERE {clause};", params).fetchone()
+            return int(row[0]) if row else 0
+        cur = self.db.execute(
+            f"""
+            UPDATE jobs
+            SET status = 'pending',
+                attempts = attempts + 1,
+                error = NULL,
+                result = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE {clause};
+            """,
+            params,
+        )
+        self.db.commit()
+        return cur.rowcount
+
     def update_job(
         self,
         job_id: int,

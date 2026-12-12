@@ -391,6 +391,7 @@
     <div class="mt-3 flex-wrap-gap">
       <button type="button" id="gpu-wake" class="btn-page">Workstation-Lauf starten</button>
       {% if snap.job_summary and snap.job_summary.failed > 0 %}
+      <button type="button" class="btn-page" data-action="requeue-failed">Fehlgeschlagene Jobs erneut versuchen</button>
       <a href="/tracks?triage=error" class="btn-page">Fehler prüfen &amp; Retry &rarr;</a>
       {% endif %}
       <div id="gpu-wake-status" class="meta meta-sm mt-2" role="status" aria-live="polite">

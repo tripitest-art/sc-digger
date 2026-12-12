@@ -482,6 +482,15 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         ALTER TABLE store_items ADD COLUMN done_at TEXT;
         """,
     ),
+    (
+        26,
+        "0026_jobs_attempts",
+        """
+        -- Issue #809: Wiederholungszähler für fehlgeschlagene Jobs, damit kaputte Jobs
+        -- bei `requeue --failed` nicht endlos erneut eingereiht werden.
+        ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+        """,
+    ),
 ]
 
 

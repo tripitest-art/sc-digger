@@ -54,6 +54,6 @@ def test_fremdes_profil_bleibt_unberuehrt(tmp_path):
     assert _done(p, "gate_items", 1, "anderes") is None
 
 
-def test_migration_25_ist_die_juengste():
-    assert MIGRATIONS[-1][0] == 25
-    assert MIGRATIONS[-1][1] == "0025_done_at"
+def test_migration_25_ist_registriert():
+    versions = {v: name for v, name, _ in MIGRATIONS}
+    assert versions.get(25) == "0025_done_at"
