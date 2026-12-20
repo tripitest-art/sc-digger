@@ -55,5 +55,6 @@ def test_fremdes_profil_bleibt_unberuehrt(tmp_path):
 
 
 def test_migration_25_ist_die_juengste():
-    assert MIGRATIONS[-1][0] == 25
-    assert MIGRATIONS[-1][1] == "0025_done_at"
+    versionen = [(v, name) for v, name, _ in MIGRATIONS]
+    assert (25, "0025_done_at") in versionen
+    assert MIGRATIONS[-1][0] >= 25

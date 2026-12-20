@@ -139,6 +139,7 @@ class JobRecord:
     payload: dict[str, Any] | None = None
     result: dict[str, Any] | None = None
     error: str | None = None
+    attempts: int = 0
     created_at: str | None = None
     updated_at: str | None = None
 
@@ -149,6 +150,8 @@ class JobRecord:
         Resistent gegen unbekannte Spalten.
         """
         d = dict(row)
+        if "attempts" in d and d["attempts"] is None:
+            d["attempts"] = 0
         payload = d.get("payload")
         if payload and isinstance(payload, str):
             try:

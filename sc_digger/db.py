@@ -1314,6 +1314,56 @@ class TrackDB:
         self.db.commit()
         return cur.rowcount
 
+    def requeue_failed_jobs(
+        self,
+        *,
+        max_attempts: int = 3,
+        job_type: JobType | str | None = None,
+        older_than_minutes: int | None = None,
+        dry_run: bool = False,
+    ) -> int:
+        """Setzt 'failed'-Jobs mit attempts < max_attempts auf 'pending', zählt attempts
+        um 1 hoch, leert error und result und aktualisiert updated_at.
+
+        Bei dry_run=True wird nur die Anzahl betroffener Jobs gezählt, ohne zu schreiben.
+        Jobs mit attempts >= max_attempts bleiben unverändert 'failed'.
+        older_than_minutes=None: alle; sonst nur Jobs, deren updated_at älter ist.
+        Rückgabe: Anzahl zurückgesetzter (bzw. bei dry_run betroffener) Jobs.
+        """
+        jt = job_type.value if isinstance(job_type, Enum) else (str(job_type) if job_type else None)
+        clauses = [
+            "status = 'failed'",
+            "COALESCE(attempts, 0) < ?",
+            "(? IS NULL OR job_type = ?)",
+        ]
+        params: list[Any] = [int(max_attempts), jt, jt]
+        if older_than_minutes is not None:
+            clauses.append("datetime(updated_at) < datetime('now', '-' || ? || ' minutes')")
+            params.append(int(older_than_minutes))
+        where_sql = " AND ".join(clauses)
+
+        if dry_run:
+            row = self.db.execute(
+                f"SELECT COUNT(*) FROM jobs WHERE {where_sql};",
+                params,
+            ).fetchone()
+            return int(row[0]) if row is not None else 0
+
+        cur = self.db.execute(
+            f"""
+            UPDATE jobs
+            SET status = 'pending',
+                attempts = COALESCE(attempts, 0) + 1,
+                error = NULL,
+                result = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE {where_sql};
+            """,
+            params,
+        )
+        self.db.commit()
+        return cur.rowcount
+
     def update_job(
         self,
         job_id: int,

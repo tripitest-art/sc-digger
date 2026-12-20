@@ -394,7 +394,9 @@
     <div class="mt-3 flex-wrap-gap">
       <button type="button" id="gpu-wake" class="btn-page">Workstation-Lauf starten</button>
       {% if snap.job_summary and snap.job_summary.failed > 0 %}
+      <button type="button" id="requeue-failed" class="btn-page">Fehlgeschlagene Jobs erneut versuchen</button>
       <a href="/tracks?triage=error" class="btn-page">Fehler prüfen &amp; Retry &rarr;</a>
+      <div id="requeue-failed-status" class="meta meta-sm mt-2" role="status" aria-live="polite"></div>
       {% endif %}
       <div id="gpu-wake-status" class="meta meta-sm mt-2" role="status" aria-live="polite">
         {% if snap.workstation and snap.workstation.status != 'unbekannt' %}
@@ -813,6 +815,34 @@
         button.disabled = false;
       }
     });
+  });
+})();
+(function () {
+  const button = document.getElementById('requeue-failed');
+  const statusEl = document.getElementById('requeue-failed-status');
+  if (!button || !statusEl) return;
+  button.addEventListener('click', async function () {
+    button.disabled = true;
+    statusEl.textContent = 'Starte …';
+    try {
+      const resp = await fetch('/api/maintenance/requeue-failed', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'}
+      });
+      let data = {};
+      try { data = await resp.json(); } catch (e) { data = {}; }
+      if (resp.status === 202) {
+        statusEl.textContent = 'läuft …';
+      } else if (resp.status === 409) {
+        statusEl.textContent = 'läuft bereits';
+      } else {
+        statusEl.textContent = data.error || ('HTTP ' + resp.status);
+      }
+    } catch (e) {
+      statusEl.textContent = 'Netzwerkfehler';
+    } finally {
+      button.disabled = false;
+    }
   });
 })();
 </script>
