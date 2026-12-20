@@ -1515,19 +1515,48 @@ def run_taste_cmd(cfg: Config, *, dry_run: bool = False, now: str | None = None)
     return text
 
 
-def run_requeue_cmd(cfg: Config, *, timeout_minutes: int | None = None) -> str:
-    """Setzt hängende Jobs zurück; druckt und liefert die Zeile.
-
-    Stirbt der GPU-Worker mitten im Job, bleibt der Job sonst für immer auf ``running`` und
-    blockiert jeden neuen Job für denselben Track. ``timeout_minutes=None`` nimmt die
-    Zeitgrenze je Job-Typ aus ``db.STALE_TIMEOUT_MINUTES``.
+def run_requeue_cmd(
+    cfg: Config,
+    *,
+    timeout_minutes: int | None = None,
+    failed: bool = False,
+    max_attempts: int = 3,
+    job_type: str | None = None,
+    dry_run: bool = False,
+) -> str:
+    """Ohne failed=True bleibt das bestehende Verhalten (requeue_stale_jobs) exakt erhalten.
+    Mit failed=True ruft die Funktion db.requeue_failed_jobs(...) auf.
+    Wurden bei dry_run=False mindestens 1 Job zurückgesetzt, wird
+    request_wake_after_enqueue(cfg) aufgerufen.
+    Gibt eine deutschsprachige Statuszeile zurück und druckt sie aus.
     """
+    if not failed:
+        with TrackDB(cfg["state"]["track_db_path"]) as db:
+            n = db.requeue_stale_jobs(timeout_minutes=timeout_minutes)
+        if n > 0:
+            text = f"Job-Warteschlange: {n} hängende Jobs zurückgesetzt"
+        else:
+            text = "Job-Warteschlange: keine hängenden Jobs"
+        print(text)
+        return text
+
     with TrackDB(cfg["state"]["track_db_path"]) as db:
-        n = db.requeue_stale_jobs(timeout_minutes=timeout_minutes)
-    if n > 0:
-        text = f"Job-Warteschlange: {n} hängende Jobs zurückgesetzt"
+        n = db.requeue_failed_jobs(
+            max_attempts=max_attempts,
+            job_type=job_type,
+            dry_run=dry_run,
+        )
+    if dry_run:
+        if n > 0:
+            text = f"Job-Warteschlange (Probelauf): {n} fehlgeschlagene Jobs würden neu eingereiht"
+        else:
+            text = "Job-Warteschlange (Probelauf): keine fehlgeschlagenen Jobs wiederholbar"
     else:
-        text = "Job-Warteschlange: keine hängenden Jobs"
+        if n > 0:
+            request_wake_after_enqueue(cfg)
+            text = f"Job-Warteschlange: {n} fehlgeschlagene Jobs neu eingereiht"
+        else:
+            text = "Job-Warteschlange: keine fehlgeschlagenen Jobs wiederholbar"
     print(text)
     return text
 
@@ -1806,9 +1835,15 @@ def cli() -> None:
                    help="Kaufliste per Telegram senden (wöchentlicher Cron-Job)")
 
     rq = sub.add_parser("requeue", parents=[common],
-                        help="Hängende Jobs der Job-Warteschlange (running, Worker abgestürzt) auf pending zurücksetzen")
+                        help="Hängende oder fehlgeschlagene Jobs der Job-Warteschlange auf pending zurücksetzen")
     rq.add_argument("--timeout-minutes", type=int,
                     help="Zeitgrenze in Minuten für alle Job-Typen (Standard: je Job-Typ)")
+    rq.add_argument("--failed", action="store_true",
+                    help="Fehlgeschlagene Jobs (status='failed') mit attempts < max_attempts wieder einreihen")
+    rq.add_argument("--max-attempts", type=int, default=3,
+                    help="Maximale Anzahl automatischer Wiederholungen bei --failed (Standard: 3)")
+    rq.add_argument("--job-type",
+                    help="Nur Jobs dieses Typs berücksichtigen (z. B. cues, embedding)")
 
     ac = sub.add_parser("auto-cues", parents=[common],
                         help="Automatische Cue-Erkennung (148–170 BPM) + idempotenter Rekordbox-XML-Merge")
@@ -1877,7 +1912,16 @@ def cli() -> None:
             from . import output as _output
             logged("kaufliste", lambda: _output.send_kaufliste(cfg, dry_run=a.dry_run))
         elif a.mode == "requeue":
-            run_requeue_cmd(cfg, timeout_minutes=a.timeout_minutes)
+            if a.failed:
+                run_requeue_cmd(
+                    cfg,
+                    failed=True,
+                    max_attempts=a.max_attempts,
+                    job_type=a.job_type,
+                    dry_run=a.dry_run,
+                )
+            else:
+                run_requeue_cmd(cfg, timeout_minutes=a.timeout_minutes)
         elif a.mode == "auto-cues":
             run_auto_cues(
                 cfg,

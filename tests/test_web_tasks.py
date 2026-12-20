@@ -106,6 +106,7 @@ def test_standard_aktionen_und_labels(tmp_path: Path):
         "backfill-bpm",
         "backfill-embeddings",
         "requeue",
+        "requeue-failed",
         "backup",
         "audit",
         "curator-mining",

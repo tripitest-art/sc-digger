@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from ...db import JobType, TrackDB
 from ...embeddings import apply_embedding_result
+from ...gpu_wake import request_wake_after_enqueue
 from ..common import (
     _audio_response,
     _connect_readonly,
@@ -214,12 +215,14 @@ def api_jobs_retry(request: Request, job_id: int):
     ct_err = _require_json_content_type(request, allow_empty_body=True)
     if ct_err is not None:
         return ct_err
-    job = retry_failed_job(request.app.state.cfg["state"]["track_db_path"], job_id)
+    cfg = request.app.state.cfg
+    job = retry_failed_job(cfg["state"]["track_db_path"], job_id)
     if job is None:
         return JSONResponse(
             {"ok": False, "error": "Job nicht gefunden oder nicht fehlgeschlagen"},
             status_code=404,
         )
+    request_wake_after_enqueue(cfg)
     return JSONResponse({"ok": True, "job": job})
 
 
