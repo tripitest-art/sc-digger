@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from sc_digger.db import JobStatus, JobType, TrackDB
+from sc_digger.db import JobStatus, JobType, TrackDB, TrackRecord
 from sc_digger.db_migrations import MIGRATIONS
 from sc_digger.main import run_requeue_cmd
 
@@ -18,8 +18,11 @@ def _seed_failed_job(
     job_type: JobType = JobType.CUES,
     attempts: int = 0,
 ) -> int:
-    tid = db.upsert_track(path=path, status="inbox")
-    jid = db.enqueue_job(tid, job_type)
+    rec = db.upsert_track(TrackRecord(path=path, mtime=0.0, size=100, status="inbox"))
+    assert rec.id is not None
+    job = db.enqueue_job(rec.id, job_type)
+    assert job.id is not None
+    jid = job.id
     db.db.execute(
         "UPDATE jobs SET status = ?, error = ?, attempts = ? WHERE id = ?",
         (JobStatus.FAILED.value, "HIP out of memory", attempts, jid),
