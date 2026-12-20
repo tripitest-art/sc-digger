@@ -9,11 +9,18 @@ Rekordbox-Bibliothek zu gefährden.
 
 ## 🧱 Leitprinzipien
 
-1. **Die Master-Sammlung wird nie destruktiv verändert.** Keine Verschiebungen, Umbenennungen oder
-   Audio-Eingriffe im Archiv. Rekordbox/Traktor verknüpfen Cues, Hot Cues und Playlists über den
-   Dateipfad – ein verschobener Track verliert sie. Tags werden im Archiv nur ergänzt, nie überschrieben.
-2. **Messen statt Verändern.** Lautheit, BPM, Key werden gemessen und als Metadaten gespeichert.
-   Auto-Gain der DJ-Software übernimmt den Pegelausgleich.
+1. **Die Master-Sammlung wird nie destruktiv verändert.** Im Container ist `/music/Schranz` strikt
+   read-only (`:ro`) eingebunden; Audio und Dateipfade im Archiv werden nie verändert.
+   Rekordbox/Traktor verknüpfen Cues, Hot Cues und Playlists über den Dateipfad – ein verschobener
+   Track verliert sie. Ein optionales Nachschreiben fehlender Metadaten per `audit --write-tags`
+   ist ausschließlich ein manueller, lokaler Sonderfall außerhalb des Containers (der normale
+   `audit`-Lauf ist rein lesend).
+2. **Messen im Archiv, normalisieren nur in der Inbox.** Im Archiv bleiben Audiodateien
+   unverändert: Lautheit (LUFS), True Peak, BPM und Key werden nur gemessen und in der Track-DB
+   gespeichert; den Pegelausgleich übernimmt dort das Auto-Gain der DJ-Software. Neue Downloads
+   in der Inbox durchlaufen bei Bedarf die 32-Bit-Float-→-24-Bit-PCM-Konvertierung und werden
+   (bei `loudness.normalize_inbox: true`) samplegenau ohne Limiter auf −8,5 LUFS normalisiert
+   (WAV/AIFF/FLAC sowie optional MP3 verlustfrei über `loudness.mp3_global_gain`).
 3. **Fair zu den Artists.** Gates werden erkannt und assistiert, aber nicht umgangen. Öffentlich
    verlinkte Downloads (Cloud-Links, native Downloads) werden automatisch geladen.
 4. **Laut scheitern.** Die inoffizielle SoundCloud-API wird irgendwann brechen. Ausfälle müssen
@@ -45,7 +52,7 @@ flowchart TD
     end
 
     subgraph NAS ["NAS (Master-Speicher)"]
-        Archive["/music/Schranz (nur lesen + Tags ergänzen)"]
+        Archive["/music/Schranz (im Container :ro, unverändert)"]
         Inbox["/music/inbox (neue, geprüfte Tracks)"]
         Rejected["/music/_rejected (Fakes)"]
     end
@@ -74,7 +81,8 @@ flowchart TD
   täglichen Lauf nicht.
 * **KI-Workstation:** Rechenintensives (Embeddings, Qwen) läuft als asynchroner Nachlauf über eine
   Job-Tabelle in der Track-DB, sobald die Workstation an ist. Alles funktioniert auch ohne sie.
-* **NAS:** Master-Sammlung (read-mostly) und Inbox.
+* **NAS:** Master-Sammlung (im Container strikt read-only `:ro`; optionale Tag-Ergänzung nur als
+  manueller/lokaler Sonderfall per `audit --write-tags` außerhalb des Containers) und Inbox.
 * **DJ-Laptop:** Keine Hintergrunddienste; neue Tracks kommen als Rekordbox-Playlist an.
 
 ---
@@ -85,10 +93,10 @@ flowchart TD
 |---|---|---|---|
 | **Phase 1** | Basis & DJ-Ready Pipeline | ✅ **Abgeschlossen** | Native Downloads, FFT-Fake-Check, BPM/Key, Tagging, Inbox-Organize, Modi discover/playlist/similar |
 | **Phase 1.5** | Robustheit | ✅ **Abgeschlossen** | BPM-Oktav-Korrektur, Health-Alarm |
-| **Phase 2** | Track-DB & Library Audit | 🟡 **Fast fertig** | Zentrale DB ✅, `audit` ✅, Fingerprint-Duplikate ✅, LUFS-Tags ✅, Container-Healthcheck ✅, Inbox-Normalisierung ✅, robuste Discovery ✅, Retry-Queue ✅, Engagement-Tempo ✅, `/stats` ✅, Sonntags-Digest mit Grafik ✅ (#116, Standard aus); offen: nichts |
-| **Phase 3** | Feedback & Smart Ingestion | 🟡 **Laufend** | 👍/👎 ✅, Cloud-Downloads ✅, DJ-Sets inkl. kurzer Mixe ✅, Rekordbox-Wochen-XML ✅, Curator-Mining 🟡 (Vorschläge ✅), Cloud-Quellen erweitern ✅, Kaufliste ✅, Eingangsordner ✅, Promo-Abzug und Sperrliste ✅, Tag-Rotation/Exploration ✅ (#135, #141), Artist-Reputation ✅ (#140), Live-Preview ✅ (Snippet #132, `/preview` #147, Stream-Preview #168, beide Schalter standardmäßig aus), Rekordbox-Komfort 🔵 (3.11), Status „übernommen“ ✅ (3.12), Verfügbarkeits-Wächter ✅ (3.13) |
-| **Phase 4** | Geschmacksmodell & KI-Copilot | 🔵 Geplant | Audio-Embeddings, persönlicher Taste-Score, Qwen-Copilot via Tool-Calling; begonnen: Trend-Radar (#122) |
-| **Phase 5** | DJ-Performance & Set-Tools | 🟡 5.1–5.4 umgesetzt, Rest 🟣 Vision | Harmonic Mixing per `/mix` ✅; Strukturanalyse, Auto-Cues, Drop-Preview, Breakdown-Anteil; später Embedding-Recommender, Web-Dashboard, Stem-Extraktion |
+| **Phase 2** | Track-DB & Library Audit | ✅ **Abgeschlossen** | Zentrale DB ✅, `audit` (read-only im Container; `--write-tags` nur manuell/lokal) ✅, Fingerprint-Duplikate ✅, LUFS-Tags & Inbox-Normalisierung ✅ (inkl. 32-Bit-Float→24-Bit-PCM und optional `mp3_global_gain`), Container-Healthcheck ✅, robuste Discovery ✅, Retry-Queue ✅, Engagement-Tempo ✅, `/stats` & Vorperioden-Vergleich ✅, Sonntags-Digest mit Grafik ✅ (#116, Standard aus) |
+| **Phase 3** | Feedback & Smart Ingestion | 🟡 **Fast fertig** | 👍/👎 ✅, Cloud-Downloads ✅, DJ-Sets inkl. kurzer Mixe ✅, Rekordbox-Wochen-XML ✅, Curator-Mining 🟡 (Vorschläge & Dashboard ✅, Wochen-Cron offen), Cloud-Quellen erweitern ✅, Kaufliste ✅, Eingangsordner ✅, Promo-Abzug und Sperrliste ✅, Tag-Rotation/Exploration ✅ (#135, #141), Artist-Reputation ✅ (#140), Live-Preview ✅ (Snippet #132, `/preview` #147, Stream-Preview #168), Rekordbox-Komfort ✅ (3.11), Status „übernommen“ ✅ (3.12), Verfügbarkeits-Wächter ✅ (3.13) |
+| **Phase 4** | Geschmacksmodell & KI-Copilot | 🟡 **4.0–4.2 umgesetzt, 4.3 geplant** | Trend-Radar ✅ (4.0), Audio-Embeddings inkl. Worker-Kette ✅ (4.1, Stil-Etiketten offen), persönlicher Taste-Score ✅ (4.2), Qwen-Copilot via Tool-Calling 🔵 (4.3) |
+| **Phase 5** | DJ-Performance & Set-Tools | 🟡 **5.1–5.4 & Dashboard umgesetzt, Rest offen** | Harmonic Mixing per `/mix` ✅; Strukturanalyse, Auto-Cues, Drop-Preview, Breakdown-Anteil ✅; Web-Dashboard (inkl. `/intake`, Set-Builder, Track-Explorer, Embedding-Ähnlichkeitssuche) ✅; Demucs-Stems in Cue-Jobs (`--stems`) ✅; offen: Next-Track-Recommender im Set-Builder & 3-Deck-Stem-Export |
 
 ---
 
@@ -127,7 +135,7 @@ flowchart TD
 
 ---
 
-## 🔵 Phase 2: Track-DB & Library Audit
+## ✅ Phase 2: Track-DB & Library Audit (Abgeschlossen)
 
 Ziel: Ein Index über alle Tracks – neue und bestehende – als Fundament für Duplikaterkennung,
 Copilot, Recommender und Dashboard.
@@ -140,7 +148,7 @@ Copilot, Recommender und Dashboard.
 
 ### 2.2 `audit`-Befehl (read-only) (✅ Implementiert)
 - [x] **Kommando:** `python -m sc_digger.main audit --path /music/Schranz [--report report.html] [--force]`
-- [x] **Full-Library Fake-Check:** meldet Transcodes/Upscales in einem interaktiven HTML- und Konsolen-Report. Nichts wird verändert, verschoben oder gelöscht.
+- [x] **Full-Library Fake-Check:** meldet Transcodes/Upscales in einem interaktiven HTML- und Konsolen-Report. Im Container strikt read-only (`:ro`), nichts wird verschoben oder gelöscht (`--write-tags` ist ein optionaler manueller/lokaler Sonderfall außerhalb des Containers).
 - [x] **Index-Aufbau:** füllt die Track-DB mit allen Messwerten (BPM, Key, Cutoff, Bitrate, LUFS, True Peak, LRA).
 - [x] **Inkrementell:** bereits erfasste, unveränderte Dateien (mtime + Größe) werden blitzschnell aus dem Cache übernommen.
 
@@ -151,12 +159,18 @@ Copilot, Recommender und Dashboard.
 * Fingerprints der Sammlung in der Track-DB, Report doppelter Aufnahmen im Audit (#42).
 * Neue Downloads werden am Klang mit der Sammlung abgeglichen → `_rejected/duplicate/` (#44).
 
-### 2.4 Lautheit messen statt normalisieren (Messen ✅, Inbox-Normalisierung ✅ #74)
-* LUFS (EBU R128) und True Peak messen und als Tag speichern (ReplayGain bzw. eigenes Feld).
-* Audio im Archiv bleibt unverändert; den Pegelausgleich macht Auto-Gain in Rekordbox/Traktor/Engine.
-* Umgesetzt für die Inbox (Issue #74): WAV/AIFF/FLAC samplegenau auf −8,5 LUFS bringen,
-  Metadaten byte-identisch. Absenken immer; Anheben nur so weit, wie der Abstand zu −0,5 dBTP
-  es ohne Limiter erlaubt. MP3-Global-Gain folgt als eigenes Issue.
+### 2.4 Lautheit messen und Inbox normalisieren (Archiv: Messen ✅, Inbox: Normalisierung ✅)
+* **Archiv (`/music/Schranz`):** Audio bleibt unverändert; LUFS (EBU R128) und True Peak werden
+  gemessen und in der Track-DB gespeichert. Den Pegelausgleich übernimmt Auto-Gain in
+  Rekordbox/Traktor/Engine.
+* **Inbox (`/music/inbox`, Issue #74):** Vor der Pegel-Angleichung werden 32-Bit-Float-/PCM-WAVs
+  und AIFFs für CDJ/Rekordbox-Kompatibilität nach 24-Bit-PCM konvertiert (`quality.convert_to_pcm24`).
+  Danach gleicht `loudness.normalize_inbox_file` WAV/AIFF/FLAC samplegenau auf −8,5 LUFS an
+  (Metadaten erhalten, idempotente Marker `SCDIGGER_NORM_*`; Absenken immer, Anheben nur im
+  Abstand zu −0,5 dBTP ohne Limiter). MP3-Dateien werden bei aktiviertem
+  `loudness.mp3_global_gain` (Standard `false`) optional verlustfrei in 1,5-dB-Schritten
+  skaliert (`loudness.apply_mp3_global_gain`). Alle Inbox-Tracks erhalten ReplayGain- und
+  `SCDIGGER_LUFS`/`SCDIGGER_LRA`-Tags.
 
 ### 2.5 Robustheit und Auswertung (✅ Implementiert)
 * Einzelne SoundCloud-Quellen dürfen den Lauf nicht abbrechen; Fehler stehen im Digest (#61).
@@ -164,11 +178,13 @@ Copilot, Recommender und Dashboard.
 * Engagement-Tempo (Likes pro Stunde seit Upload) als eigenes Gewicht im Scoring (#106, #51).
 * `/stats [Tage]` im Bot: Läufe, Scans, Inbox, Ablehnungen, Feedback, Top-Artists (#108).
 * Sonntags-Digest mit Trend-Grafik (#116, Teil 2 von #55).
-* Teilweise umgesetzt: Die Statistik berechnet die Vorperiode (`prev_*`-Felder in `stats.py`), der Digest gibt sie aber nicht aus (#165, Teil 3 von #55).
+* ✅ **Vorperioden-Vergleich:** `stats.py` berechnet die Vorperiode (`prev_*`-Felder) und
+  `format_stats` gibt die prozentuale Veränderung direkt im Telegram-Digest und `/stats` aus;
+  das Web-Dashboard zeigt sie ebenfalls auf `/` und `/statistik`.
 
 ---
 
-## 🔵 Phase 3: Feedback & Smart Ingestion
+## 🟡 Phase 3: Feedback & Smart Ingestion (Laufend)
 
 ### 3.1 Feedback im Telegram-Digest (✅ Implementiert)
 * ~~Inline-Buttons pro Track: 👍 / 👎 / ⏳ „Gate später erledigen".~~
@@ -231,16 +247,16 @@ Ursprünglicher Plan:
 * Artist-Reputation: Bonus/Malus aus Track-DB und Feedback (✅ #140, zu #57).
 * Live-Preview: Snippet-Extraktion (✅ #132), `/preview` für heruntergeladene Tracks (✅ #147) und Stream-Preview für Digest-Tracks (✅ #168, Schalter `preview.stream_enabled` standardmäßig aus); offen: nichts.
 
-### 3.11 Rekordbox-Komfort (🔵 Geplant)
-Zwei kleine Erweiterungen der bestehenden XML, ohne neue Analyse.
-
-* **Playlists nach Tempo und Tonart:** `rekordbox.py` legt neben den Wochen-Playlists zwei weitere Ordner an:
-  `sc-digger/BPM/<Bereich>` und `sc-digger/Key/<Camelot>`. Jeder Track steht weiterhin in seiner Kalenderwoche
-  und zusätzlich in genau einer BPM- und einer Key-Playlist. Die BPM-Bereiche folgen `organize.bpm_bucket_size`,
-  damit die Playlists zu den Inbox-Ordnern passen. Abschaltbar über `rekordbox.playlists_by_bpm` und
-  `rekordbox.playlists_by_key`. Tracks ohne BPM oder Key landen in `BPM/unbekannt` bzw. `Key/unbekannt`.
-* **Bot-Befehl `/sync_xml`:** schreibt die XML sofort neu (wie `python -m sc_digger.main rekordbox`), z. B. nach
-  dem Befüllen von `_eingang/`. Antwort: Anzahl der Tracks in der XML und Zeitpunkt.
+### 3.11 Rekordbox-Komfort (✅ Implementiert)
+* ✅ **Playlists nach Tempo und Tonart:** `rekordbox.py` legt neben den Wochen-Playlists die Ordner
+  `sc-digger/BPM/<Bereich>` und `sc-digger/Key/<Camelot>` an (optional zusätzlich
+  `Stile`/`Subgenres`/`Versionen` nach Schranz-Matrix). Die BPM-Bereiche folgen
+  `organize.bpm_bucket_size`, steuerbar über `rekordbox.playlists_by_bpm` und
+  `rekordbox.playlists_by_key` (Standard `true`). Tracks ohne BPM oder Key landen in
+  `BPM/unbekannt` bzw. `Key/unbekannt`.
+* ✅ **Bot-Befehl `/sync_xml` und Dashboard-Sync:** schreiben die Inbox-XML sofort neu (wie
+  `python -m sc_digger.main rekordbox`, im Web per `POST /api/rekordbox/sync`) und melden
+  Track-Zahl und Zeitpunkt.
 
 ### 3.12 Implizites Feedback: Status „übernommen“ (✅ Implementiert)
 Ein Track, der aus der Inbox in die Sammlung gewandert ist, ist das stärkste Positiv-Signal, das es gibt.
@@ -259,34 +275,29 @@ Ein Track, der aus der Inbox in die Sammlung gewandert ist, ist das stärkste Po
 
 ---
 
-## 🔵 Phase 4: Geschmacksmodell & KI-Copilot
+## 🟡 Phase 4: Geschmacksmodell & KI-Copilot (In Arbeit)
 
-### 4.0 Trend-Radar (🔵 In Arbeit, #122, Teil 1 von #54)
-* Engagement-Snapshots pro Lauf, Wachstum pro Track und Artist, wöchentlicher Trend-Report.
-* Im Wochen-Digest eingebunden (#162): Trend-Abschnitt über `digest.trend_radar` steuerbar.
+### 4.0 Trend-Radar (✅ Implementiert, #122, #162)
+* Tägliche Engagement-Snapshots (`track_snapshots`, `db.record_track_snapshots_daily`), Wachstumsanalyse pro Track, Artist und Tag in `sc_digger/trends.py`.
+* Im Wochen-Digest über `digest.trend_radar` (Standard an) sowie auf der Statistik-Seite `/statistik` im Web-Dashboard eingebunden.
 
-### 4.1 Audio-Embeddings (Workstation) (🟡 Vektorspeicher und Job-Queue gebaut, Verkettung fehlt, #362)
+### 4.1 Audio-Embeddings (Workstation) (✅ Pipeline implementiert; Stil-Etiketten offen, #362)
 * Vektorspeicher in Track-DB (`track_embeddings`, Migration 13) für kompakte float32-Vektoren (`pack_vector`/`unpack_vector`), Kosinus-Ähnlichkeit (`cosine_similarity`).
-* Job-Queue-Integration: `JobType.EMBEDDING` mit `enqueue_embedding_job`, Ergebnisverarbeitung `apply_embedding_result` und Worker-Handler (`make_embedding_handler`).
-* Embeddings über Essentia (Discogs-EffNet / MAEST) oder CLAP als Aufgabe auf der Workstation.
-* Zusätzliche Features: Energie, Perkussions-/Harmonie-Verhältnis, spektrale Rauheit.
-* Rohmerkmale vom Server (spektrale Flachheit, Zero-Crossing-Rate im Hauptteil, Breakdown-Anteil aus 5.4)
-  werden als Zahlen in der Track-DB abgelegt und stehen dem Modell als Features zur Verfügung.
-* **Stil-Etikett erst nach Kalibrierung.** Ein Tag wie `Loop/Roller`, `Industrial` oder `Melodic/Vocal` wird erst
-  geschrieben, wenn genug 👍/👎 und übernommene Tracks vorliegen, um die Grenzen zu prüfen. Zwei Messwerte ohne
-  Trainingsdaten reichen nicht: Brickwall-Master haben fast alle eine hohe Flachheit, und Gesang lässt sich daran
-  nicht erkennen. Abstimmen mit Issue #52 (Energie-Klassifizierung).
+* Durchgehende Worker-Kette: `JobType.EMBEDDING`, automatisches Einreihen neuer Inbox-Tracks (`embeddings.auto_queue`) bzw. Nachreihen per `python -m sc_digger.main embed-backfill` und Wartungs-Knopf im Dashboard, Workstation-Client `sc_digger/worker.py` (`--embedder maest|mfcc|none`, `make_maest_embedder`/`make_mfcc_embedder`, VRAM-Schutz), REST-API (`/api/jobs/claim`, `/heartbeat`, `/release`, `/complete`, `/audio`) und Übernahme per `apply_embedding_result` inkl. direkter Nachberechnung des Taste-Scores.
+* Einsatz in der klanglichen Ähnlichkeitssuche (`/similar` im Bot, `GET /api/tracks/{track_id}/similar` im Track-Explorer mit Chromaprint-Fallback) sowie als Eingabe für den Taste-Score (`taste.py`).
+* **Offen (Stil-Etikett nach Kalibrierung):** Automatische Stil-Etiketten wie `Loop/Roller`, `Industrial` oder `Melodic/Vocal` erst, wenn genug 👍/👎 und übernommene Tracks zur Kalibrierung vorliegen (ergänzt die regelbasierte Schranz-Matrix in `style.py`).
 
-### 4.2 Persönlicher Taste-Score (Anti-TikTok-Filter) (✅ #353 / #366 / #398 / #480)
-* Logistische Regression (`sc_digger/taste.py`) auf Audio-Embeddings und Feedback (👍/👎 aus `sc_feedback`) zur Vorhersage des Gefallens von Tracks.
+### 4.2 Persönlicher Taste-Score (Anti-TikTok-Filter) (✅ Implementiert, #353 / #366 / #398 / #480)
+* Logistische Regression (`sc_digger/taste.py`) auf Audio-Embeddings und Feedback zur Vorhersage des Gefallens von Tracks.
 * Täglich um 07:05 trainiert `python -m sc_digger.main taste` auf allen Bewertungsquellen
-  (`feedback`, Digest-Buttons in `sc_feedback`, übernommene Tracks, Rekordbox-Rating), legt das
-  Modell in der Track-DB ab und schreibt `tracks.taste_score` (0..1) für Tracks mit Embedding.
-  Der Score ändert die Auswahl noch nicht; `/tracks` zeigt ihn als sortierbare Spalte in Prozent, filtert per `Min. Taste` und nennt den Stand des Modells.
+  (`feedback`, Digest-Buttons in `sc_feedback`, übernommene Tracks, Rekordbox-Rating ≥ 4), legt das
+  Modell in der Track-DB ab und schreibt `tracks.taste_score` (0..1) für Tracks mit Embedding;
+  neue Embeddings werden bei Job-Abschluss sofort per `taste.load_and_score` nachbewertet.
+  Der Score ändert die tägliche Discovery-Auswahl noch nicht; `/tracks` zeigt ihn als sortierbare Spalte
+  in Prozent, filtert per `Min. Taste` (und Quick-Chip `💚 Mein Geschmack`), und Smartlists unterstützen `taste_min`.
 * Ergänzt das Engagement-Scoring im Digest; filtert Pop-EDM/TikTok-Bounce aus `#hardtechno`
   anhand des Klangs statt anhand von Titeln.
-* Nur für Tracks mit verfügbarem Audio (native/Cloud-Downloads) oder über die 30-s-Stream-Preview
-  zur Analyse (nicht zur Weitergabe).
+* Nur für Tracks mit lokalem Audio (native/Cloud-Downloads, Sammlung).
 
 ### 4.3 Qwen als DJ-Copilot
 * Telegram-Dialog: *„Gib mir 3 düstere Tracks aus dem gestrigen Digest über 156 BPM in 5A oder 6A.“*
@@ -298,10 +309,9 @@ Ein Track, der aus der Inbox in die Sammlung gewandert ist, ist das stärkste Po
 
 ---
 
-## 🔵 Phase 5: DJ-Performance & Set-Tools
+## 🟡 Phase 5: DJ-Performance & Set-Tools
 
-5.1 bis 5.4 laufen mit `librosa` auf dem Server bzw. als GPU-Job auf der Workstation und sparen bei jedem neuen Track
-Vorbereitungszeit. 5.5 bleibt Vision.
+5.1 bis 5.4 sowie der Großteil von 5.5 (Web-Dashboard, Set-Builder, MixesDB, Smartlists, Demucs-Stems in Cue-Jobs) sind umgesetzt; offen bleiben der Embedding-Recommender im Set-Builder und ein 3-Deck-Stem-Export.
 
 ### 5.1 Strukturanalyse (✅ Implementiert, #202 / PR #235, #327, #344)
 Gemeinsamer Baustein für Auto-Cues, Drop-Preview und Breakdown-Anteil. Wird einmal gebaut und einmal pro Track gerechnet.
@@ -326,16 +336,17 @@ Gemeinsamer Baustein für Auto-Cues, Drop-Preview und Breakdown-Anteil. Wird ein
 ### 5.4 Breakdown-Anteil als Messwert (✅ Abgeschlossen)
 * `breakdown_ratio`: Anteil kickloser Zeit zwischen Intro-Ende und Outro-Start (`calculate_breakdown_ratio`). Gespeichert in der Track-DB (Migration 7) und am Track-Modell. Umgesetzt in #202 / PR #235.
 
-### 5.5 Set-Tools & Web-Dashboard (🟣 / 🟡 Weitgehend umgesetzt)
-- [x] **Rekordbox-XML-Export:** wöchentliche Playlist „sc-digger KW xx“ aus der Inbox, ohne manuellen Import (siehe 3.4).
+### 5.5 Set-Tools & Web-Dashboard (🟡 Weitgehend umgesetzt)
+- [x] **Rekordbox-XML-Export:** wöchentliche, BPM-, Key- und Matrix-Playlists aus der Inbox, ohne manuellen Import (siehe 3.4, 3.11).
 - [x] **Harmonic Mixing:** `/mix <Key> <BPM>` im Bot listet harmonisch und tempomäßig passende Tracks (#76, #94, #103) sowie Web-Interface unter `/mix` (#231).
-- [x] **Web-Curation-Dashboard (Phase 1):** FastAPI + Dark Theme mit Live-Status (`/`), Digest-Explorer mit Multi-DB-Query (`/digest`), interaktivem Feedback (👍/👎), Kaufliste (`/kaufliste`), Harmonic Mix Finder & URL-Scanner (`/mix`) und Gate-Assistent Drag & Drop Upload im Digest-Explorer (`/digest`, `POST /api/upload-intake`; eine eigene Seite `/intake` gibt es nicht).
-- [x] **Harmonischer Set-Builder:** `/mix`, `POST /api/set-builder` berechnet harmonische Übergangsketten mit Segment-Grenzen, M3U8-Download über `GET /api/set-builder/m3u8` (#346).
-- [x] **Audio-Vorhören im Track-Explorer:** `/tracks`, `GET /api/audio/{track_id}` mit sicherem Pfad-Check und HTTP-Range-Requests (#350 / #357).
-- [x] **Statusseite & Version-Monitor:** `/` und `GET /api/status` zeigt KI-Workstation-Status, Job-Queue-Zähler und deployte Version (`data/version.json`, #337, #358).
-- [x] **REST-API für externe GPU-Worker:** `POST /api/jobs/claim`, `/api/jobs/{id}/heartbeat`, `/api/jobs/{id}/complete`, `/api/jobs/{id}/audio` (#330, #360) und Standalone-Worker-Client `sc_digger/worker.py` (#332 / #347).
-- [ ] **Next-Track-Recommender per Embedding-Ähnlichkeit** (braucht Phase 4.1).
-- [ ] **Stem-Extraktion via Demucs:** Kicks und Percussion-Loops für 3-Deck-Tools (nur eigene Sammlung).
+- [x] **Web-Dashboard:** FastAPI + Dark Theme mit Status (`/`), Statistik & Trend-Radar (`/statistik`), Digest-Explorer & Durchhör-Modus (`/digest`, `/digest/durchhoeren`), Kuratoren (`/kuratoren`), Kaufliste & Wächter (`/kaufliste`), eigener Upload-Seite (`/intake`, `POST /api/upload-intake`, plus Direkt-Upload aus Digest & Detailseite), Quarantäne & Download-Retries (`/rejected`), Track-Explorer mit Triage-Tabs, Spaltenwahl, freien Tags und Canvas-Waveform (`/tracks`), Track-Lebenslauf (`/track/sc/<id>`), Duplikaten (`/duplicates`), Mix & URL-Scanner (`/mix`), MixesDB (`/mixesdb`), Smartlists (`/smartlists`), Audit (`/audit`), Verlauf (`/verlauf`), Konfigeditor (`/config`, `/config/verlauf`), Hilfe (`/hilfe`) und Glossar (`/glossar`).
+- [x] **Harmonischer Set-Builder:** `/mix`, `POST /api/set-builder` berechnet harmonische Übergangsketten mit Segment-Grenzen, M3U8-Download über `GET /api/set-builder/m3u8` (#346) sowie Rekordbox-XML-Export (`POST /api/mix/export-xml`).
+- [x] **Audio-Vorhören & Ähnlichkeitssuche im Track-Explorer:** `/tracks`, `GET /api/audio/{track_id}` (Range-Requests), `GET /api/audio/{track_id}/waveform` (Canvas-Peaks) und `GET /api/tracks/{track_id}/similar` (Audio-Embeddings mit Chromaprint-Fallback).
+- [x] **Statusseite & Version-Monitor:** `/` und `GET /api/status` zeigt KI-Workstation-Status, Job-Queue-Zähler, Betriebskarte, Wartungsaktionen und deployte Version (`data/version.json`, #337, #358).
+- [x] **REST-API für externe GPU-Worker:** `POST /api/jobs/claim`, `/api/jobs/{id}/heartbeat`, `/api/jobs/{id}/release`, `/api/jobs/{id}/complete`, `/api/jobs/{id}/audio` (#330, #360, #810) und Standalone-Worker-Client `sc_digger/worker.py` (#332 / #347).
+- [x] **Demucs-Stems für Cue-Verfeinerung:** `sc_digger/stems.py` + `worker.py --stems` prüfen Subbass-Einsatz (Fake-Drop-Schutz) und Breakdown-Art (`silence`/`groove`) im allin1-Cue-Job (#742).
+- [ ] **Next-Track-Recommender im Set-Builder:** automatische Anschlussvorschläge per Embedding-Ähnlichkeit direkt im Set-Builder (`/mix`, auf Basis von Phase 4.1; trackbezogene Ähnlichkeitssuche existiert bereits).
+- [ ] **Stem-Export via Demucs:** isolierte Kicks und Percussion-Loops für 3-Deck-Tools (nur eigene Sammlung).
 
 ---
 
@@ -350,16 +361,13 @@ Gemeinsamer Baustein für Auto-Cues, Drop-Preview und Breakdown-Anteil. Wird ein
 7. ~~Phase 3.5 Teil 1: Curator-Mining (Vorschläge per Bot)~~ ✅
 8. ~~Phase 3.7: Cloud-Quellen erweitern: WeTransfer/Mega erkennen, Bandcamp als Store~~ ✅
 9. ~~Phase 2 Robustheit: Discovery (#61) → Retry-Queue (#50)~~ ✅
-10. ~~Phase 3.6: Kaufliste (#47)~~ ✅ → ~~Inbox-Normalisierung −8,5 LUFS (#74)~~ ✅
+10. ~~Phase 3.6: Kaufliste (#47)~~ ✅ → ~~Inbox-Normalisierung −8,5 LUFS (#74, inkl. MP3-Global-Gain)~~ ✅
 11. ~~Phase 3.8: Eingangsordner (#70)~~ ✅
-12. ~~Promo-Abzug (#77), Sperrliste (#95), kurze Mixe (#84), `/mix` (#94), Engagement-Tempo (#106), `/stats` (#108)~~ ✅
-13. **Jetzt (Rekordbox-Neuaufbau):** Strukturanalyse (#189) → Phrasen-Raster und Cue-Liste → Cues beim Download und in der Inbox-XML → Strukturanalyse der Sammlung (nur lesend) → Sammlungs-XML. Dazu die Korrekturen #198 (getaggte Datei bei Dubletten) und #199 (NFC-Dateinamen).
-    Daneben laufend: Sonntags-Digest (#116), Trend-Radar (#122), Stream-Preview (#168).
-14. **Als Nächstes:** Rekordbox-Export lesend einlesen (#201), Phase 3.5 Rest (Button, Wochen-Cron, Sammlungs-Kandidaten)
-    → Phase 5.3, 5.4 (#202) → Phase 3.12 (Status „übernommen“, #205)
-    → Stil und Energie sortieren (#203), Aufräumliste für Kopien (#204)
-15. Phase 4: Embeddings → Taste-Score → Copilot
-16. Phase 5.5: Embedding-Recommender, Dashboard, Stems
+12. ~~Promo-Abzug (#77), Sperrliste (#95), kurze Mixe (#84), `/mix` (#94), Engagement-Tempo (#106), `/stats` & Vorperiode (#108, #165)~~ ✅
+13. ~~Rekordbox-Neuaufbau & Phase 5.1–5.4: Strukturanalyse, Phrasen-Raster, Auto-Cues, Beatgrid-Anker, Drop-Preview, Breakdown-Anteil, XML-Rückkanal & BPM-/Key-/Stil-Playlists~~ ✅
+14. ~~Phase 3.5/3.12/3.13 & Phase 5.5 Web-Dashboard: Curator-Buttons & Sammlungs-Favoriten, Status „übernommen“, Verfügbarkeits-Wächter, vollständiges Web-Dashboard (Triage, Waveform, `/intake`, `/kuratoren`, `/smartlists`, `/mixesdb`, `/verlauf`, `/audit`, Konfigeditor, Wartung)~~ ✅
+15. **Phase 4 (laufend):** ~~Trend-Radar (4.0), Audio-Embeddings & GPU-Worker (4.1), Taste-Score (4.2)~~ ✅ → **Offen:** kalibrierte Stil-Etiketten (4.1) und Qwen-Copilot via Tool-Calling (4.3).
+16. **Offene Restpunkte (Phase 3.5 / 5.5):** Wöchentlicher automatischer Curator-Mining-Cron, Next-Track-Recommender im Set-Builder, 3-Deck-Stem-Export.
 
 ---
 

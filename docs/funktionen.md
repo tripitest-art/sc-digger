@@ -98,7 +98,7 @@ Abgelehnte Dateien werden verschoben, nie gelöscht: Fakes nach `inbox/_rejected
 
 `loudness.normalize_inbox_file` läuft nur bei `loudness.normalize_inbox: true` und nur für Dateien, die in der Inbox bleiben. Den Gain berechnet `plan_gain`: Absenken auf `target_lufs` (Standard −8.5 LUFS) ist immer erlaubt, Anheben ist auf den Abstand zu `max_true_peak_dbfs` (Standard −0.5 dBFS True Peak) begrenzt; ohne True-Peak-Messung wird nicht angehoben. Kein Limiter, nie.
 
-Angepasst werden WAV (PCM 16/24/32 Bit, auch WAVE_FORMAT_EXTENSIBLE mit PCM-Subformat), AIFF (PCM 16/24/32 Bit, kein AIFC) und FLAC (PCM 16/24). Alle anderen Formate bleiben unverändert. Samplerate, Bittiefe, Kanalzahl und Sample-Anzahl bleiben gleich; WAV und AIFF ersetzen nur den `data`- bzw. `SSND`-Inhalt und lassen alle übrigen Chunks byte-identisch. FLAC wird neu kodiert, alle Metadaten-Blöcke außer der Seektable bleiben erhalten. Die Rundung nutzt TPDF-Dither, bei Übersteuerung wird gesättigt.
+Angepasst werden WAV (PCM 16/24/32 Bit, auch WAVE_FORMAT_EXTENSIBLE mit PCM-Subformat), AIFF (PCM 16/24/32 Bit, kein AIFC) und FLAC (PCM 16/24); bei aktiviertem `loudness.mp3_global_gain` (Standard `false`) zusätzlich MP3 verlustfrei über das Global-Gain-Feld in 1,5-dB-Schritten (`apply_mp3_global_gain`). Alle anderen Formate bleiben unverändert. Samplerate, Bittiefe, Kanalzahl und Sample-Anzahl bleiben gleich; WAV und AIFF ersetzen nur den `data`- bzw. `SSND`-Inhalt und lassen alle übrigen Chunks byte-identisch. FLAC wird neu kodiert, alle Metadaten-Blöcke außer der Seektable bleiben erhalten. Die Rundung nutzt TPDF-Dither, bei Übersteuerung wird gesättigt.
 
 ## Lautheits-Tags
 
@@ -243,7 +243,7 @@ Der Bot läuft dauerhaft (Hauptprozess des Containers) und antwortet nur im Chat
 | `/preview <Suchtext oder id>` | 20s-Sprachnachricht eines heruntergeladenen Tracks (Track-DB, seit #147) |
 | `/preview sc:<SoundCloud-ID>` | 20s-Sprachnachricht direkt aus dem SoundCloud-Stream, auch für nicht heruntergeladene Tracks (Schalter `preview.stream_enabled`, Standard aus, seit #168) |
 | `/sync_xml` | Schreibt die Rekordbox-XML der Inbox sofort neu (wie `python -m sc_digger.main rekordbox`) und nennt die Track-Zahl und den Zeitpunkt (seit #187) |
-| `/similar <SoundCloud-Link | Track-ID>` | Top-5 klanglich ähnliche Aufnahmen aus der Sammlung, derzeit per Chromaprint-Fingerprint; die Embedding-Suche ist gebaut, bekommt aber noch keine Daten (seit #280, #378) |
+| `/similar <SoundCloud-Link | Track-ID>` | Top-5 klanglich ähnliche Aufnahmen aus der Track-DB; nutzt bevorzugt Audio-Embeddings (`build_similar_by_track`), wenn Embeddings vorliegen, mit automatischem Rückfall auf Chromaprint-Fingerprints |
 | `/cleanup_inbox` | Dubletten in der Inbox auflisten (nur lesend) |
 
 Wie beim täglichen Lauf landen bei einem Link-Check (Bot oder CLI `check`) abgelehnte Downloads mit Grund in der Quarantäne (`/rejected`, freigeben mit `/retry <id>`), nur die übrigen Tracks werden als gesehen markiert (seit #769).

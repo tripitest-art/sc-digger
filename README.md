@@ -11,8 +11,8 @@
 ## Grundsätze
 
 - **Fair zu Artists.** Geladen wird nur, was der Artist selbst freigibt: native SoundCloud-Downloads als Original-Datei, nie Stream-Rips. Download-Gates (Hypeddit, Droploud, …) werden erkannt und verlinkt, aber nie umgangen.
-- **Die Sammlung bleibt unangetastet.** Der Sammlungsordner wird nur lesend eingebunden. DJ-Software wie Rekordbox verknüpft Cues über Dateipfade; Verschieben, Umbenennen oder Audio-Bearbeitung würde sie zerstören. Sortiert, getaggt und im Pegel angeglichen wird nur in der Inbox.
-- **Messen, bevor verändert wird.** Lautheit, BPM und Tonart werden gemessen und als Metadaten gespeichert. Das einzige, was sc-digger am Audio neuer Downloads ändert, ist der Pegel: linear, samplegenau, ohne Limiter (siehe [Pegel-Angleichung](docs/funktionen.md#pegel-angleichung)).
+- **Die Sammlung bleibt unangetastet.** Der Sammlungsordner (`/music/Schranz`) wird im Container strikt read-only (`:ro`) eingebunden; Audio und Dateipfade werden nie verändert. DJ-Software wie Rekordbox verknüpft Cues über Dateipfade; Verschieben, Umbenennen oder Audio-Bearbeitung würde sie zerstören. Sortiert, getaggt und im Pegel angeglichen wird nur in der Inbox (`audit --write-tags` ist ein rein optionaler manueller/lokaler Sonderfall außerhalb des Containers).
+- **Messen im Archiv, normalisieren nur in der Inbox.** Im Archiv werden Lautheit, BPM und Tonart ausschließlich gemessen und in der Track-DB gespeichert; die Audiodateien bleiben unverändert. In der Inbox werden 32-Bit-Float-/PCM-WAVs und AIFFs nach 24-Bit-PCM gewandelt und neue Downloads auf −8,5 LUFS normalisiert: WAV/AIFF/FLAC linear, samplegenau, ohne Limiter, optional auch MP3 verlustfrei via `loudness.mp3_global_gain` (siehe [Pegel-Angleichung](docs/funktionen.md#pegel-angleichung)).
 - **Laut scheitern.** sc-digger nutzt die inoffizielle SoundCloud-API, die irgendwann brechen wird. Ausfälle kommen als Alarm oder Hinweis im Digest an, nicht als stiller leerer Digest.
 
 ## Features
@@ -31,45 +31,45 @@
 | Download | Eingangsordner für manuell geladene Tracks | vorhanden | [Eingangsordner](docs/funktionen.md#eingangsordner) |
 | Download | Store-Tracks, Kaufliste und Scout für Bandcamp/Beatport | vorhanden | [Scout](docs/funktionen.md#multi-platform-scout) |
 | Qualität | Fake-Transcode-Erkennung per Spektrum-Cutoff (Multi-Window) | vorhanden | [Qualitätsprüfung](docs/funktionen.md#qualitätsprüfung) |
-| Qualität | Brickwall-/LRA-Prüfung und 32-Bit-zu-24-Bit-Konvertierung | vorhanden | [Qualitätsprüfung](docs/funktionen.md#qualitätsprüfung) |
-| Qualität | Pegel-Angleichung auf −8,5 LUFS ohne Limiter, ReplayGain-Tags | vorhanden | [Pegel-Angleichung](docs/funktionen.md#pegel-angleichung) |
+| Qualität | Brickwall-/LRA-Prüfung und 32-Bit-Float-zu-24-Bit-PCM-Konvertierung (Inbox) | vorhanden | [Qualitätsprüfung](docs/funktionen.md#qualitätsprüfung) |
+| Qualität | Pegel-Angleichung in der Inbox auf −8,5 LUFS ohne Limiter (optional MP3-Global-Gain via `loudness.mp3_global_gain`), ReplayGain-Tags | vorhanden | [Pegel-Angleichung](docs/funktionen.md#pegel-angleichung) |
 | Qualität | Duplikaterkennung per Chromaprint-Fingerprint | vorhanden | [Duplikate](docs/funktionen.md#duplikate-und-fingerprints) |
 | Analyse | BPM- und Camelot-Key-Erkennung mit Oktav-Korrektur | vorhanden | [BPM und Tonart](docs/funktionen.md#bpm-und-tonart) |
 | Analyse | Tagging (ID3/FLAC/Vorbis) und Inbox-Sortierung nach BPM/Key | vorhanden | [BPM und Tonart](docs/funktionen.md#bpm-und-tonart) |
 | Analyse | Strukturanalyse: erster Kick, Drop, Breakdown-Anteil | vorhanden | [Rekordbox](docs/funktionen.md#rekordbox) |
 | Analyse | Schranz-Matrix: Cluster, Subgenres, Achsen, Versionstyp, Energie | vorhanden | [Schranz-Matrix](docs/funktionen.md#schranz-matrix) |
-| Analyse | MixesDB-Abgleich: fremde Set-Tracklisten lesen (Position, Label, Katalog) und Sammlungslücken zeigen | vorhanden | [MixesDB](docs/funktionen.md#mixesdb-abgleich) |
+| Analyse | MixesDB-Abgleich (`/mixesdb`): fremde Set-Tracklisten lesen (Position, Label, Katalog) und Sammlungslücken zeigen | vorhanden | [MixesDB](docs/funktionen.md#mixesdb-abgleich) |
 | Rekordbox | Wochen-, BPM-, Key- und Stil-Playlists, Beatgrid-Anker, Hot/Memory Cues | vorhanden | [Rekordbox](docs/funktionen.md#rekordbox) |
 | Rekordbox | Rückkanal aus Rekordbox-XML (Rating, PlayCount, BPM, Key, Cues) | vorhanden | [Rekordbox](docs/funktionen.md#rekordbox) |
 | Rekordbox | Cue-Jobs auf GPU-Workstation inkl. Wake-on-LAN | vorhanden | [GPU-Worker](docs/funktionen.md#gpu-worker-und-job-queue) |
 | Rekordbox | My-Tags direkt in Rekordbox synchronisieren | vorhanden | [My-Tags](docs/funktionen.md#my-tags-direkt-in-rekordbox-synchronisieren) |
 | Ausgabe | Telegram-Digest mit Feedback-Buttons und Export-Datei | vorhanden | [Telegram-Bot](docs/funktionen.md#telegram-bot) |
-| Ausgabe | Telegram-Bot für Links, `/mix`, `/heute`, `/stats`, `/preview`, `/similar`, `/curator_mining` | vorhanden | [Telegram-Bot](docs/funktionen.md#telegram-bot) |
+| Ausgabe | Telegram-Bot für Links, Audio-Suche, `/heute`, `/stats`, `/kaufliste`, `/curator_mining`, `/preview`, `/similar`, `/rejected`, `/retry`, `/cleanup_inbox`, `/is_duplicate`, `/not_duplicate`, `/mix`, `/set`, `/sync_xml` | vorhanden | [Telegram-Bot](docs/funktionen.md#telegram-bot) |
 | Ausgabe | Wochenstatistik, Sonntags-Digest und Trend-Abschnitt im Wochen-Digest | vorhanden | [Statistik](docs/funktionen.md#statistik-und-trend-radar) |
 | Ausgabe | Verfügbarkeits-Wächter für gelikte Stream-Tracks | vorhanden | [Wächter](docs/funktionen.md#verfügbarkeits-wächter) |
 | Betrieb | Health-Alarm, Container-Healthcheck, API-Kanarienvogel, Speicherplatz-Wächter | vorhanden | [Health](docs/funktionen.md#health-alarm-und-container-healthcheck) |
 | Betrieb | Lauf-Sperre gegen parallele schreibende Modi | vorhanden | [Health](docs/funktionen.md#health-alarm-und-container-healthcheck) |
 | Betrieb | Tägliche WAL-konsistente Sicherung und Restore | vorhanden | [Sicherung](docs/funktionen.md#sicherung) |
 | Betrieb | Übernommen-Erkennung per Fingerprint (`audit --check-adopted`) | vorhanden | [Sammlungs-Audit](docs/funktionen.md#sammlungs-audit) |
-| Web | Statusseite mit Tagesablauf, Statistik & Trend-Radar, Digest-Explorer, Kaufliste, Quarantäne, Konfigeditor | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
+| Web | Statusseite mit Tagesablauf, Statistik & Trend-Radar, Digest-Explorer (`/digest`), Kaufliste (`/kaufliste`), Quarantäne & Download-Retry-Warteschlange (`/rejected#download-retries`), Konfigeditor (`/config`) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Durchhör-Modus für den Digest mit Tastatursteuerung (`/digest/durchhoeren`) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
-| Web | Track-Explorer mit Vorhören, Ähnlichkeitssuche und Taste-Filter | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
+| Web | Track-Explorer (`/tracks`) mit Triage-Filter-Tabs (`Ungeprüft`, `Freigegeben`, `In Verarbeitung`, `Rekordbox-Ready`, `Fehler`), Vorhören mit Canvas-Waveform, Ähnlichkeitssuche und Taste-Filter | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Track-Detailseite mit Lebenslauf, Hörprobe und Aktionen (Bewerten, Matcher, Retry, Gate öffnen, Datei ablegen) auf `/track/sc/<id>` | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Schnellsuche über Navigation und direkte Track-Treffer (Taste /) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Freie Tags im Track-Explorer setzen und filtern | vorhanden | [Freie Tags](docs/funktionen.md#freie-tags) |
-| Web | Harmonic Mix Finder, Set-Builder (M3U8/Rekordbox-XML), URL-Scanner | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
-| Web | Upload & Intake, Duplikat- und Inbox-Cleanup | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
+| Web | Harmonic Mix Finder (`/mix`), Set-Builder (M3U8/Rekordbox-XML), URL-Scanner, MixesDB-Setlisten (`/mixesdb`) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
+| Web | Upload & Intake (`/intake`), Duplikat- und Inbox-Cleanup (`/duplicates`) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Wartung per Knopf auf der Statusseite: Scout, Verfügbarkeits-Wächter, Taste-Training, Backfills (Energie, Artist, Artist aus Dateinamen, alte BPM-Werte neu messen, Embeddings), Requeue und Sicherung | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Sammlungs-Audit als Seite `/audit`: Status, Optionen, Wartungs-Knopf und letzter Bericht | vorhanden | [Sammlungs-Audit](docs/funktionen.md#sammlungs-audit) |
 | Web | Hilfe-Seite `/hilfe` „So funktioniert sc-digger“: der Weg eines Tracks in sieben Stationen und „Dein Tag in 3 Schritten“ | vorhanden | [Hilfe-Seite](docs/funktionen.md#hilfe-seite) |
 | Web | Glossar als Seite `/glossar`: alle Begriffe und Status-Plaketten, gerendert aus `sc_digger/web/glossary.py` | vorhanden | [Glossar](docs/funktionen.md#glossar) |
-| Web | Kuratoren-Übersicht: welche Artists die Sammlung tragen, mit Rating-Anteil und Ø BPM; Kandidaten-Block mit Startknopf für das Kuratoren-Mining (Profile, die 👍-Tracks liken) | vorhanden | [Kuratoren](docs/funktionen.md#kuratoren) |
-| Web | Konfigurationsverlauf mit Wiederherstellen früherer Stände der Override-Datei (`/config/verlauf`) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
+| Web | Kuratoren-Übersicht (`/kuratoren`): welche Artists die Sammlung tragen, mit Rating-Anteil und Ø BPM; Kandidaten-Block mit Startknopf für das Kuratoren-Mining (Profile, die 👍-Tracks liken) | vorhanden | [Kuratoren](docs/funktionen.md#kuratoren) |
+| Web | Aktivitätsverlauf (`/verlauf`) und Konfigurationsverlauf mit Wiederherstellen früherer Override-Stände (`/config/verlauf`) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Daten | Freie Tags je Track (`track_tags`) und Smartlists mit Regel-Engine und Web-Export (`/smartlists`) | vorhanden | [Smartlists](docs/funktionen.md#smartlists) |
 | KI | Taste-Score aus Audio-Embeddings und Feedback | vorhanden | [Taste-Score](docs/funktionen.md#taste-score) |
 | KI | GPU-Worker-Job-Queue für Cues und Embeddings | vorhanden | [GPU-Worker](docs/funktionen.md#gpu-worker-und-job-queue) |
-| Geplant | Next-Track-Recommender per Embedding-Ähnlichkeit | geplant | [ROADMAP Phase 5.5](ROADMAP.md) |
-| Geplant | Stem-Extraktion via Demucs für 3-Deck-Tools | geplant | [ROADMAP Phase 5.5](ROADMAP.md) |
+| Geplant | Next-Track-Recommender im Set-Builder per Embedding-Ähnlichkeit (Einzeltrack-Ähnlichkeit in `/tracks` und `/similar` bereits vorhanden) | geplant | [ROADMAP Phase 5.5](ROADMAP.md) |
+| Geplant | Stem-Export via Demucs für 3-Deck-Tools (Demucs-Stem-Prüfung für Cue-Jobs bereits vorhanden) | geplant | [ROADMAP Phase 5.5](ROADMAP.md) |
 | Geplant | Qwen als DJ-Copilot per Tool-Calling | geplant | [ROADMAP 4.3](ROADMAP.md#43-qwen-als-dj-copilot) |
 | Geplant | Wöchentlicher automatischer Curator-Mining-Versand | geplant | [ROADMAP 3.5](ROADMAP.md#35-curator-mining--implementiert-64-359-361) |
 
@@ -114,7 +114,7 @@ Alle Modi verstehen `--config <datei>` (Standard `config.yaml`), `--dry-run`, `-
 | `playlist <url>` | Prüft eine Playlist oder mit `--likes` die Likes eines Profils gegen die Sammlung. |
 | `similar <url>` | Related Tracks eines Track-Links; `--radio` nutzt die Track-Station, `--filter` BPM-Fenster und Scoring, `--limit` begrenzt die Treffer (Standard 50). |
 | `check <url>` | Verhält sich wie der Telegram-Bot: Playlist-Links liefern alle Tracks, Track-Links die Station dazu. |
-| `audit` | Prüft die Sammlung read-only; `--report`, `--force`, `--analyze-structure`, `--export-xml`, `--check-adopted` und `--write-tags` erweitern den Lauf. |
+| `audit` | Prüft die Sammlung im Container read-only (`:ro`); `--report`, `--force`, `--analyze-structure`, `--export-xml`, `--check-adopted` erweitern den Lauf (`--write-tags` nur manuell/lokal außerhalb des Containers). |
 | `rekordbox` | Schreibt die Rekordbox-XML der Inbox neu. |
 | `auto-cues` | Automatische lokale Cue-Erkennung (148–170 BPM, Sub-Bass vs. Mid/High-Flux, 4-/8-Bar-Quantisierung) + idempotenter Rekordbox-XML-Merge (`--xml`, `--path`, `--mode`, `--quantize-bars`, `--min-confidence`, `--dry-run`, `--no-backup`). |
 | `intake` | Verarbeitet Dateien aus `download.intake_dir`. |
@@ -122,14 +122,18 @@ Alle Modi verstehen `--config <datei>` (Standard `config.yaml`), `--dry-run`, `-
 | `scout` | Fragt Bandcamp-Feeds und Beatport-Charts ab und legt Store-Tracks an. |
 | `cleanup-inbox` | Listet Inbox-Dubletten derselben SoundCloud-ID; `--move` verschiebt sie nach `_rejected/duplicate/`. |
 | `embed-backfill` | Reiht Embedding-Jobs für vorhandene Tracks ein; `--all` und `--limit`. |
+| `energy-backfill` | Trägt die Energie-Stufe (1–5) für Tracks ohne Wert in der Track-DB nach (nie in Datei-Tags); `--limit` und `--force`. |
 | `taste` | Trainiert den Taste-Score und schreibt ihn in die Track-DB. |
 | `requeue` | Setzt hängende Jobs der Job-Warteschlange (`running`, Worker abgestürzt) auf `pending` zurück; `--timeout-minutes` legt die Zeitgrenze für alle Job-Typen fest (Standard: je Job-Typ). |
+
+**Standalone-CLIs (eigene Module):** Neben `sc_digger.main` existieren eigenständige Einstiegspunkte für den Betrieb und Export:
+`python -m sc_digger.worker` (GPU-Worker-Client für Cue- und Embedding-Jobs), `python -m sc_digger.watch` (Verfügbarkeits-Wächter), `python -m sc_digger.backup {run,restore}` (WAL-konsistente SQLite-Sicherung & Wiederherstellung), `python -m sc_digger.gpu_wake` (Workstation per Wake-Proxy wecken) und `python -m sc_digger.dj_export` (harmonischer M3U8-/CSV-Playlist-Export).
 
 Beispiele für alle Modi und die Strukturanalyse einer einzelnen Datei stehen in [docs/funktionen.md](docs/funktionen.md#modi-beispiele).
 
 ## Web-Dashboard
 
-Mit gesetztem `SC_DIGGER_WEB_PASSWORD` startet zusätzlich ein FastAPI-Dashboard auf Port `8080` (HTTP-Basic-Auth, ohne Passwort aus). Es zeigt auf der Statusseite Health-Alarme, Läufe, Wochenstatistik und die Betriebskarte, durchsucht Digest, Kaufliste, Quarantäne und Track-DB, spielt Tracks im Browser vor, berechnet harmonische Mixe und Sets, nimmt Uploads in den Eingangsordner an und schreibt Einstellungen über den Konfigeditor (mit clientseitiger Suche nach Bezeichnung, Erklärung und Pfad) in die lokale Override-Datei. Auch On-Demand-Checks (ein Link an den Telegram-Bot) erscheinen dort als Lauf `check`; drei Fehlschläge in Folge lösen den Health-Alarm aus. Oben auf der Startseite fasst eine Karte „Heute zu tun“ unbewertete Vorschläge, offene Gates und neu verfügbare Tracks mit Direktlinks zusammen. Darunter zeigt eine Verlaufskarte die letzten 14 Tage (gescannte Tracks und Inbox-Eingänge je Tag) mit Direktlink auf `/statistik`; dort liegen Zeitverlauf (Tag/Woche), BPM-/Key-/Qualitäts- und Format-Verteilungen, das Key×BPM-Raster mit Links in den Track-Explorer (`?since=`), Läufe je Modus, sortierbare Top-Artists sowie der unveränderte Telegram-Wochen-Digest zum Aufklappen. Die Navigation folgt dem Weg eines Tracks in fünf Bereichen: **Start** (Status), **Entdecken** (Digest, Kuratoren, Kaufliste), **Eingang** (Upload, Quarantäne), **Bibliothek** (Tracks, Duplikate) und **Auflegen** (Mix); die Seiten des aktuellen Bereichs stehen in einer Unterleiste, die Konfiguration hinter dem Zahnrad. Einzelheiten: [Web-Dashboard](docs/funktionen.md#web-dashboard).
+Mit gesetztem `SC_DIGGER_WEB_PASSWORD` startet zusätzlich ein FastAPI-Dashboard auf Port `8080` (HTTP-Basic-Auth, ohne Passwort aus). Es zeigt auf der Statusseite Health-Alarme, Läufe, Wochenstatistik und die Betriebskarte, durchsucht Digest (`/digest`, `/digest/durchhoeren`), Kaufliste (`/kaufliste`), Quarantäne samt Download-Retry-Warteschlange (`/rejected`, `/api/download-retries`) und Track-DB (`/tracks` mit Triage-Filter-Tabs, Spaltenwahl, freien Tags und Canvas-Waveform im DJ-Deck), spielt Tracks im Browser vor, berechnet harmonische Mixe und Sets (`/mix`), prüft Set-Tracklisten per MixesDB (`/mixesdb`) und Smartlists (`/smartlists`), nimmt Uploads über `/intake` in den Eingangsordner an, zeigt Kuratoren (`/kuratoren`) und Aktivitätsverlauf (`/verlauf`) und schreibt Einstellungen über den Konfigeditor (`/config`, `/config/verlauf`, mit clientseitiger Suche nach Bezeichnung, Erklärung und Pfad) in die lokale Override-Datei. Auch On-Demand-Checks (ein Link an den Telegram-Bot) erscheinen dort als Lauf `check`; drei Fehlschläge in Folge lösen den Health-Alarm aus. Oben auf der Startseite fasst eine Karte „Heute zu tun“ unbewertete Vorschläge, offene Gates und neu verfügbare Tracks mit Direktlinks zusammen. Darunter zeigt eine Verlaufskarte die letzten 14 Tage (gescannte Tracks und Inbox-Eingänge je Tag) mit Direktlink auf `/statistik`; dort liegen Zeitverlauf (Tag/Woche), BPM-/Key-/Qualitäts- und Format-Verteilungen, das Key×BPM-Raster mit Links in den Track-Explorer (`?since=`), Läufe je Modus, sortierbare Top-Artists sowie der unveränderte Telegram-Wochen-Digest zum Aufklappen. Die Navigation folgt dem Weg eines Tracks in fünf Bereichen: **Start** (Status), **Entdecken** (Digest, Kuratoren, Kaufliste), **Eingang** (Upload `/intake`, Quarantäne `/rejected`), **Bibliothek** (Tracks `/tracks`, Duplikate `/duplicates`) und **Auflegen** (Mix `/mix`, MixesDB `/mixesdb`, Smartlists `/smartlists`); die Seiten des aktuellen Bereichs stehen in einer Unterleiste, die Konfiguration hinter dem Zahnrad. Einzelheiten: [Web-Dashboard](docs/funktionen.md#web-dashboard).
 
 Begriffe wie Sammlung, Inbox, Quarantäne oder Dublette erklärt das [Glossar](docs/glossar.md).
 
@@ -142,7 +146,7 @@ Begriffe wie Sammlung, Inbox, Quarantäne oder Dublette erklärt das [Glossar](d
 - **Inoffizielle SoundCloud-API.** `sc_digger/soundcloud.py` nutzt api-v2 mit einer aus dem Web-Frontend ermittelten `client_id`. Bricht das, ist das die einzige Stelle, die angepasst werden muss. Nutzung auf eigene Verantwortung und im Rahmen der SoundCloud-Nutzungsbedingungen.
 - **Kein BPM-Feld bei SoundCloud.** Der Vorfilter kennt nur BPM-Angaben aus dem Freitext; Tracks ohne Angabe bleiben bei `bpm_unknown_policy: keep` drin. Echte BPM gibt es erst nach dem Download.
 - **Perzentile brauchen Masse.** `score_tracks` warnt, wenn weniger als 10 Kandidaten den `min_plays`-Filter passieren; das Scoring ist dann wenig aussagekräftig. Abhilfe: `search.max_age_days` oder `search.limit_per_tag` erhöhen.
-- **Pegel nur für WAV, AIFF und FLAC.** MP3, M4A, AIFC, Float-WAV, WAV/AIFF mit 8 Bit und kaputte Container bleiben unverändert.
+- **Pegel-Angleichung nur in der Inbox.** Im Archiv bleibt Audio unverändert (nur gemessen). In der Inbox werden 32-Bit-Float-/PCM-WAVs und AIFFs vorab nach 24-Bit-PCM gewandelt und WAV (16/24/32 Bit), AIFF (16/24/32 Bit) sowie FLAC samplegenau normalisiert; MP3 wird optional verlustfrei über `loudness.mp3_global_gain` (Standard `false`) skaliert. M4A, AIFC, 8-Bit-WAV/AIFF und kaputte Container bleiben unverändert.
 - **Cloud-Downloads nur Dropbox und Google Drive.** WeTransfer (ablaufend) und Mega (clientseitig verschlüsselt) werden nur verlinkt.
 - **Gates werden nicht umgangen.** Hypeddit, Droploud, ToneDen und Artist Union werden nur erkannt und verlinkt; Stream-Rips werden nicht geladen.
 - **Track-DB nicht auf NFS.** `state.track_db_path` läuft im WAL-Modus und liegt daher unter `/data/`.
