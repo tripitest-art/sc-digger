@@ -1,6 +1,12 @@
 # sc-digger
 
-<img width="1024" height="559" alt="image" src="https://github.com/user-attachments/assets/ef5fa4ec-e35d-4617-96e8-b50e5fd006c3" />
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="sc_digger/web/static/img/logo-light.png">
+    <source media="(prefers-color-scheme: light)" srcset="sc_digger/web/static/img/logo-dark.png">
+    <img alt="sc-digger – Schranz & Hard Techno Crate Digger" src="sc_digger/web/static/img/logo-dark.png" width="320">
+  </picture>
+</p>
 
 [![tests](https://github.com/tripitest-art/sc-digger/actions/workflows/tests.yml/badge.svg)](https://github.com/tripitest-art/sc-digger/actions/workflows/tests.yml)
 

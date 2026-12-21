@@ -53,7 +53,7 @@ from .gpu_wake import request_wake_after_enqueue
 from .health import Health, record_job, record_link_check
 from .intake import AUDIO_EXTS, find_ready_files, track_from_file
 from .models import Config, DownloadKind, Track
-from .metadata import clean_metadata, download_artwork, prepare_artwork
+from .metadata import clean_metadata, download_artwork, load_fallback_artwork, prepare_artwork
 from .organize import organize, write_tags
 from .style import calculate_energy
 from .phrase import quantize_to_phrase
@@ -353,14 +353,17 @@ def finish_file(t: Track, path: Path, inbox: Path, cfg: Config) -> Path | None:
             target_stem = meta.filename_stem
 
     artwork: tuple[bytes, str] | None = None
-    if org.get("embed_artwork", False) and t.artwork_url:
-        raw_art = download_artwork(t.artwork_url)
-        if raw_art:
-            artwork = prepare_artwork(
-                raw_art,
-                max_px=int(org.get("artwork_max_px", 800)),
-                max_kb=int(org.get("artwork_max_kb", 500)),
-            )
+    if org.get("embed_artwork", False):
+        if t.artwork_url:
+            raw_art = download_artwork(t.artwork_url)
+            if raw_art:
+                artwork = prepare_artwork(
+                    raw_art,
+                    max_px=int(org.get("artwork_max_px", 800)),
+                    max_kb=int(org.get("artwork_max_kb", 500)),
+                )
+        if artwork is None and org.get("artwork_fallback", True):
+            artwork = load_fallback_artwork()
 
     # ID3-Tags schreiben
     if org.get("write_tags", True):

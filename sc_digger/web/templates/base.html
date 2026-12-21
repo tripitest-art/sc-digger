@@ -4,6 +4,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#07090e">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/static/img/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.json">
 {% block meta %}{% endblock %}
 <title>{% block title %}sc-digger{% endblock %}</title>
 <style>
@@ -98,17 +102,23 @@
     text-decoration: none;
   }
   .brand-logo {
-    width: 2.25rem;
-    height: 2.25rem;
+    width: 2.5rem;
+    height: 2.5rem;
+    padding: 0.18rem;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 1.25rem;
-    line-height: 1;
-    background: linear-gradient(135deg, rgba(59, 130, 246, 0.22), rgba(139, 92, 246, 0.22));
+    background: linear-gradient(135deg, rgba(59, 130, 246, 0.16), rgba(139, 92, 246, 0.16));
     border: 1px solid rgba(99, 102, 241, 0.35);
-    border-radius: 9px;
+    border-radius: 10px;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    overflow: hidden;
+  }
+  .brand-logo-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
   }
   .icon {
     display: inline-flex;
@@ -1032,10 +1042,12 @@
 <body>
 <header class="site-header">
   <div class="brand-area">
-    <span class="brand-logo">{{ icon("headphones", 20) }}</span>
+    <a href="/" class="brand-logo" aria-label="sc-digger Startseite">
+      <img src="/static/img/logo-light.png" alt="sc-digger Logo" class="brand-logo-img" width="36" height="36">
+    </a>
     <div>
       <h1 class="brand-title">sc-digger</h1>
-      <span class="brand-sub">Neue Tracks finden, prüfen, auflegen</span>
+      <span class="brand-sub">{{ icon("headphones", 12) }} Neue Tracks finden, prüfen, auflegen</span>
     </div>
     {# Aktive Health-Alarme auf jeder Seite (Issue #585); Details stehen in der Alarmliste der Startseite. #}
     {% set alarm_count = alarm_count if alarm_count is defined else active_alarm_count() %}

@@ -34,12 +34,14 @@ from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.responses import (
+    FileResponse,
     HTMLResponse,
     JSONResponse,
     PlainTextResponse,
     RedirectResponse,
     Response,
 )
+from fastapi.staticfiles import StaticFiles
 from starlette.routing import request_response
 
 from .. import rekordbox
@@ -205,6 +207,9 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
     editor_available = base_path is not None and local_path is not None
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    static_dir = Path(__file__).resolve().parent / "static"
+    if static_dir.is_dir():
+        app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     app.state.cfg = cfg
     app.state.maintenance_runners = (
         dict(maintenance_runners) if maintenance_runners is not None else default_runners(cfg)
@@ -248,6 +253,13 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
     @app.get("/healthz")
     def healthz() -> dict[str, bool]:
         return {"ok": True}
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        icon_path = Path(__file__).resolve().parent / "static" / "img" / "favicon-32.png"
+        if icon_path.is_file():
+            return FileResponse(icon_path, media_type="image/png")
+        return Response(status_code=404)
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):

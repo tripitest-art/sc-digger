@@ -1,0 +1,16 @@
+{
+  "name": "sc-digger",
+  "short_name": "sc-digger",
+  "description": "Crate-Digging-Assistent für Schranz & Hard Techno",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07090e",
+  "theme_color": "#07090e",
+  "icons": [
+    {
+      "src": "/static/img/favicon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    }
+  ]
+}

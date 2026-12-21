@@ -42,6 +42,7 @@
     font-size: 0.8rem;
   }
   .dh-empty { text-align: center; padding: 3rem 1rem; }
+  .dh-empty-logo { opacity: 0.55; margin: 0 auto 0.75rem; display: block; }
   .dh-empty-title { font-size: 1.4rem; font-weight: 600; margin-bottom: 0.5rem; }
 </style>
 {% endblock %}
@@ -120,6 +121,7 @@
   </div>
 
   <div id="durchhoeren-finished" class="d-none dh-finished">
+    <img src="/static/img/logo-light.png" alt="" class="dh-empty-logo" width="96" height="96">
     <p class="dh-finished-title">durchgehört — danke</p>
     <p class="meta dh-finished-desc">Alle offenen Vorschläge dieser Runde wurden durchgehört.</p>
     <a href="/digest" class="btn-page">&larr; Zurück zum Digest</a>
@@ -130,6 +132,7 @@
   </div>
   {% else %}
   <div class="empty-state dh-empty">
+    <img src="/static/img/logo-light.png" alt="" class="dh-empty-logo" width="96" height="96">
     <p class="dh-empty-title">nichts durchzuhören</p>
     <p class="meta dh-finished-desc">Aktuell gibt es keine offenen, unbewerteten Vorschläge im Digest.</p>
     <a href="/digest" class="btn-page">&larr; Zurück zum Digest</a>
