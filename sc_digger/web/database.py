@@ -15,6 +15,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import math
 import re
 import sqlite3
 from contextlib import closing
@@ -42,11 +43,13 @@ from ..similarity import (
     find_similar_embeddings,
 )
 from ..tags import normalize_tag
+from ..taste_eval import evaluate_taste
 from .common import (  # noqa: F401
     _AUDIO_EXT,
     DEFAULT_LIMIT,
     DIGEST_SORT_FIELDS,
     MAX_LIMIT,
+    _ReadOnlyTrackDB,
     _connect_readonly,
     _like_clause,
     _table_exists,
@@ -785,6 +788,37 @@ def taste_model_info(track_db_path: str | Path) -> dict[str, Any] | None:
         "n_pos": int(row["n_pos"]),
         "n_neg": int(row["n_neg"]),
     }
+
+
+def query_taste_evaluation(
+    track_db_path: str | Path,
+    *,
+    test_ratio: float = 0.2,
+) -> dict[str, Any] | None:
+    """Evaluiert das Taste-Modell rein lesend für das Web-Dashboard.
+
+    - Gibt `None` zurück, wenn die Track-DB-Datei nicht existiert.
+    - Wirft `ValueError`, wenn `test_ratio <= 0` oder `test_ratio >= 1`.
+    - Öffnet die Track-DB nur lesend (verändert weder DB noch gespeichertes Modell),
+      ruft `sc_digger.taste_eval.evaluate_taste(..., test_ratio=test_ratio)` auf
+      und liefert `report.to_dict()`.
+    """
+    if (
+        isinstance(test_ratio, bool)
+        or not math.isfinite(test_ratio)
+        or test_ratio <= 0.0
+        or test_ratio >= 1.0
+    ):
+        raise ValueError(f"test_ratio muss zwischen 0 und 1 liegen (erhalten: {test_ratio!r})")
+    path = Path(track_db_path)
+    if not path.is_file():
+        return None
+    with closing(_connect_readonly(path)) as conn:
+        if not _table_exists(conn, "tracks") or not _table_exists(conn, "track_embeddings"):
+            return None
+        ro_db = _ReadOnlyTrackDB(conn)
+        report = evaluate_taste(ro_db, test_ratio=test_ratio)  # type: ignore[arg-type]
+    return report.to_dict()
 
 
 # --------------------------------------------------------------- Set-Builder (Issue #340)

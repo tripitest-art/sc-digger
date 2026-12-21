@@ -134,6 +134,7 @@ def test_create_app_behaelt_alle_routen_und_reihenfolge(tmp_path: Path):
         ("POST", "/api/maintenance/{action}"),
         ("GET", "/api/maintenance"),
         ("GET", "/api/database/overview"),
+        ("GET", "/api/taste/evaluate"),
         ("GET", "/api/tracks"),
         ("GET", "/api/search"),
         ("GET", "/api/tracks/{track_id}/similar"),

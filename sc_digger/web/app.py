@@ -98,6 +98,7 @@ from .database import (
     get_collection_overview,
     query_digest,
     query_download_retries,
+    query_taste_evaluation,
     query_watched_tracks,
 )
 from .ops import collect_ops
@@ -403,6 +404,41 @@ def create_app(cfg: Config, *, password: str | None, allow_anonymous: bool = Fal
     @app.get("/api/database/overview")
     def api_database_overview(request: Request):
         return JSONResponse(get_collection_overview(app.state.cfg["state"]["track_db_path"]).to_dict())
+
+    # Rein lesende Taste-Score-Evaluierung für das Dashboard (Issue #846).
+    # Normale def-Route, damit FastAPI sie im Threadpool ausführt.
+    @app.get("/api/taste/evaluate")
+    def api_taste_evaluate(request: Request):
+        raw_ratio = request.query_params.get("test_ratio")
+        if raw_ratio is None or raw_ratio.strip() == "":
+            ratio = 0.2
+        else:
+            try:
+                ratio = float(raw_ratio)
+            except ValueError:
+                return JSONResponse(
+                    {"ok": False, "error": "test_ratio muss zwischen 0 und 1 liegen."},
+                    status_code=400,
+                )
+        track_db_path = (app.state.cfg.raw.get("state") or {}).get("track_db_path")
+        if not track_db_path:
+            return JSONResponse(
+                {"ok": False, "error": "Track-Datenbank nicht gefunden."},
+                status_code=404,
+            )
+        try:
+            report = query_taste_evaluation(track_db_path, test_ratio=ratio)
+        except ValueError:
+            return JSONResponse(
+                {"ok": False, "error": "test_ratio muss zwischen 0 und 1 liegen."},
+                status_code=400,
+            )
+        if report is None:
+            return JSONResponse(
+                {"ok": False, "error": "Track-Datenbank nicht gefunden."},
+                status_code=404,
+            )
+        return JSONResponse({"ok": True, **report})
 
     register_routes(app)
 
