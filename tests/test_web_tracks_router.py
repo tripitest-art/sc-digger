@@ -136,6 +136,7 @@ def test_create_app_behaelt_alle_routen_und_reihenfolge(tmp_path: Path):
         ("GET", "/api/tracks"),
         ("GET", "/api/search"),
         ("GET", "/api/tracks/{track_id}/similar"),
+        ("GET", "/api/tracks/{track_id}/next"),
         ("GET", "/api/audio/{track_id}"),
         ("GET", "/api/audio/{track_id}/waveform"),
         ("POST", "/api/tracks/{track_id}/tags"),

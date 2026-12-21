@@ -96,7 +96,7 @@ flowchart TD
 | **Phase 2** | Track-DB & Library Audit | ✅ **Abgeschlossen** | Zentrale DB ✅, `audit` (read-only im Container; `--write-tags` nur manuell/lokal) ✅, Fingerprint-Duplikate ✅, LUFS-Tags & Inbox-Normalisierung ✅ (inkl. 32-Bit-Float→24-Bit-PCM und optional `mp3_global_gain`), Container-Healthcheck ✅, robuste Discovery ✅, Retry-Queue ✅, Engagement-Tempo ✅, `/stats` & Vorperioden-Vergleich ✅, Sonntags-Digest mit Grafik ✅ (#116, Standard aus) |
 | **Phase 3** | Feedback & Smart Ingestion | 🟡 **Fast fertig** | 👍/👎 ✅, Cloud-Downloads ✅, DJ-Sets inkl. kurzer Mixe ✅, Rekordbox-Wochen-XML ✅, Curator-Mining 🟡 (Vorschläge & Dashboard ✅, Wochen-Cron offen), Cloud-Quellen erweitern ✅, Kaufliste ✅, Eingangsordner ✅, Promo-Abzug und Sperrliste ✅, Tag-Rotation/Exploration ✅ (#135, #141), Artist-Reputation ✅ (#140), Live-Preview ✅ (Snippet #132, `/preview` #147, Stream-Preview #168), Rekordbox-Komfort ✅ (3.11), Status „übernommen“ ✅ (3.12), Verfügbarkeits-Wächter ✅ (3.13) |
 | **Phase 4** | Geschmacksmodell & KI-Copilot | 🟡 **4.0–4.2 umgesetzt, 4.3 geplant** | Trend-Radar ✅ (4.0), Audio-Embeddings inkl. Worker-Kette ✅ (4.1, Stil-Etiketten offen), persönlicher Taste-Score ✅ (4.2), Qwen-Copilot via Tool-Calling 🔵 (4.3) |
-| **Phase 5** | DJ-Performance & Set-Tools | 🟡 **5.1–5.4 & Dashboard umgesetzt, Rest offen** | Harmonic Mixing per `/mix` ✅; Strukturanalyse, Auto-Cues, Drop-Preview, Breakdown-Anteil ✅; Web-Dashboard (inkl. `/intake`, Set-Builder, Track-Explorer, Embedding-Ähnlichkeitssuche) ✅; Demucs-Stems in Cue-Jobs (`--stems`) ✅; offen: Next-Track-Recommender im Set-Builder & 3-Deck-Stem-Export |
+| **Phase 5** | DJ-Performance & Set-Tools | 🟡 **5.1–5.4 & Dashboard umgesetzt, Rest offen** | Harmonic Mixing per `/mix` ✅; Strukturanalyse, Auto-Cues, Drop-Preview, Breakdown-Anteil ✅; Web-Dashboard (inkl. `/intake`, Set-Builder, Track-Explorer, Embedding-Ähnlichkeitssuche, Next-Track-Recommender) ✅; Demucs-Stems in Cue-Jobs (`--stems`) ✅; offen: 3-Deck-Stem-Export |
 
 ---
 
@@ -345,7 +345,7 @@ Gemeinsamer Baustein für Auto-Cues, Drop-Preview und Breakdown-Anteil. Wird ein
 - [x] **Statusseite & Version-Monitor:** `/` und `GET /api/status` zeigt KI-Workstation-Status, Job-Queue-Zähler, Betriebskarte, Wartungsaktionen und deployte Version (`data/version.json`, #337, #358).
 - [x] **REST-API für externe GPU-Worker:** `POST /api/jobs/claim`, `/api/jobs/{id}/heartbeat`, `/api/jobs/{id}/release`, `/api/jobs/{id}/complete`, `/api/jobs/{id}/audio` (#330, #360, #810) und Standalone-Worker-Client `sc_digger/worker.py` (#332 / #347).
 - [x] **Demucs-Stems für Cue-Verfeinerung:** `sc_digger/stems.py` + `worker.py --stems` prüfen Subbass-Einsatz (Fake-Drop-Schutz) und Breakdown-Art (`silence`/`groove`) im allin1-Cue-Job (#742).
-- [ ] **Next-Track-Recommender im Set-Builder:** automatische Anschlussvorschläge per Embedding-Ähnlichkeit direkt im Set-Builder (`/mix`, auf Basis von Phase 4.1; trackbezogene Ähnlichkeitssuche existiert bereits).
+- [x] **Next-Track-Recommender:** Anschlussvorschläge in 4 DJ-Modi (`keep_vibe`, `push_harder`, `take_breath`, `surprise`) über `sc_digger/recommender.py`, `GET /api/tracks/{track_id}/next`, Track-Explorer `/tracks` (inkl. Sticky DJ Deck Bar) und CLI `next <track_id>` (#841).
 - [ ] **Stem-Export via Demucs:** isolierte Kicks und Percussion-Loops für 3-Deck-Tools (nur eigene Sammlung).
 
 ---
@@ -367,7 +367,7 @@ Gemeinsamer Baustein für Auto-Cues, Drop-Preview und Breakdown-Anteil. Wird ein
 13. ~~Rekordbox-Neuaufbau & Phase 5.1–5.4: Strukturanalyse, Phrasen-Raster, Auto-Cues, Beatgrid-Anker, Drop-Preview, Breakdown-Anteil, XML-Rückkanal & BPM-/Key-/Stil-Playlists~~ ✅
 14. ~~Phase 3.5/3.12/3.13 & Phase 5.5 Web-Dashboard: Curator-Buttons & Sammlungs-Favoriten, Status „übernommen“, Verfügbarkeits-Wächter, vollständiges Web-Dashboard (Triage, Waveform, `/intake`, `/kuratoren`, `/smartlists`, `/mixesdb`, `/verlauf`, `/audit`, Konfigeditor, Wartung)~~ ✅
 15. **Phase 4 (laufend):** ~~Trend-Radar (4.0), Audio-Embeddings & GPU-Worker (4.1), Taste-Score (4.2)~~ ✅ → **Offen:** kalibrierte Stil-Etiketten (4.1) und Qwen-Copilot via Tool-Calling (4.3).
-16. **Offene Restpunkte (Phase 3.5 / 5.5):** Wöchentlicher automatischer Curator-Mining-Cron, Next-Track-Recommender im Set-Builder, 3-Deck-Stem-Export.
+16. **Offene Restpunkte (Phase 3.5 / 5.5):** Wöchentlicher automatischer Curator-Mining-Cron, 3-Deck-Stem-Export.
 
 ---
 

@@ -22,12 +22,18 @@ from dataclasses import asdict, dataclass, field
 from datetime import date
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from ..db import TrackDB, TrackRecord
 from ..dj_export import Entry
 from ..embeddings import unpack_vector
 from ..fingerprint import decode_fingerprint, duplicate_groups
+from ..recommender import (
+    NextTrackCandidate,
+    NextTrackResult,
+    RecommendMode,
+    recommend_next_tracks,
+)
 from ..redact import redact
 from ..similarity import (
     EmbeddingCandidate,
@@ -1134,6 +1140,186 @@ def query_similar_tracks(
     except (sqlite3.Error, OSError) as exc:
         log.debug("query_similar_tracks fehlgeschlagen: %s", exc)
         return None
+
+
+_NEXT_TRACK_COLS = (
+    "id",
+    "artist",
+    "title",
+    "bpm",
+    "key_camelot",
+    "energy",
+    "breakdown_ratio",
+    "spectral_centroid_hz",
+    "taste_score",
+    "status",
+)
+
+
+def _row_to_next_candidate(
+    row: sqlite3.Row,
+    vector: Sequence[float] | None = None,
+) -> NextTrackCandidate:
+    keys = set(row.keys())
+    raw_status = row["status"] if "status" in keys else None
+    if isinstance(raw_status, Enum):
+        raw_status = raw_status.value
+    raw_energy = row["energy"] if "energy" in keys else None
+    raw_bpm = row["bpm"] if "bpm" in keys else None
+    raw_br = row["breakdown_ratio"] if "breakdown_ratio" in keys else None
+    raw_sc = row["spectral_centroid_hz"] if "spectral_centroid_hz" in keys else None
+    raw_taste = row["taste_score"] if "taste_score" in keys else None
+    return NextTrackCandidate(
+        track_id=int(row["id"]),
+        artist=row["artist"] if "artist" in keys else None,
+        title=row["title"] if "title" in keys else None,
+        bpm=float(raw_bpm) if raw_bpm is not None else None,
+        key_camelot=row["key_camelot"] if "key_camelot" in keys else None,
+        energy=int(raw_energy) if raw_energy is not None else None,
+        breakdown_ratio=float(raw_br) if raw_br is not None else None,
+        spectral_centroid_hz=float(raw_sc) if raw_sc is not None else None,
+        taste_score=float(raw_taste) if raw_taste is not None else None,
+        vector=vector,
+        status=str(raw_status) if raw_status is not None else None,
+    )
+
+
+def _candidate_to_dict(cand: NextTrackCandidate) -> dict[str, Any]:
+    return {
+        "track_id": cand.track_id,
+        "id": cand.track_id,
+        "artist": cand.artist,
+        "title": cand.title,
+        "bpm": cand.bpm,
+        "key_camelot": cand.key_camelot,
+        "energy": cand.energy,
+        "breakdown_ratio": cand.breakdown_ratio,
+        "spectral_centroid_hz": cand.spectral_centroid_hz,
+        "taste_score": cand.taste_score,
+        "status": cand.status,
+    }
+
+
+def _next_result_to_dict(res: NextTrackResult) -> dict[str, Any]:
+    data = _candidate_to_dict(res.candidate)
+    data.update({
+        "match_score": round(float(res.match_score), 4),
+        "match_pct": round(float(res.match_score) * 100.0, 1),
+        "embedding_score": round(float(res.embedding_score), 4) if res.embedding_score is not None else None,
+        "bpm_score": round(float(res.bpm_score), 4) if res.bpm_score is not None else None,
+        "energy_score": round(float(res.energy_score), 4) if res.energy_score is not None else None,
+        "harmonic_score": round(float(res.harmonic_score), 4) if res.harmonic_score is not None else None,
+        "taste_score_component": round(float(res.taste_score), 4) if res.taste_score is not None else None,
+        "used_embedding": bool(res.used_embedding),
+    })
+    return data
+
+
+def load_next_track_candidates(
+    track_db_path: str | Path,
+    track_id: int | Any,
+) -> tuple[NextTrackCandidate, list[NextTrackCandidate]] | None:
+    """Lädt Seed-Track und alle zulässigen Kandidaten rein lesend aus der Track-DB."""
+    try:
+        tid_int = int(track_id.id if hasattr(track_id, "id") and track_id.id is not None else track_id)
+    except (TypeError, ValueError):
+        return None
+
+    p = Path(track_db_path)
+    if not p.is_file():
+        return None
+
+    try:
+        with closing(_connect_readonly(p)) as db:
+            if not _table_exists(db, "tracks"):
+                return None
+
+            available = {
+                row["name"] for row in db.execute("PRAGMA table_info(tracks)").fetchall()
+            }
+            if "id" not in available:
+                return None
+
+            select_cols = ", ".join(col for col in _NEXT_TRACK_COLS if col in available)
+            seed_row = db.execute(
+                f"SELECT {select_cols} FROM tracks WHERE id = ?",
+                (tid_int,),
+            ).fetchone()
+            if seed_row is None:
+                return None
+
+            seed_vec: list[float] | None = None
+            cand_vecs: dict[int, list[float]] = {}
+            if _table_exists(db, "track_embeddings"):
+                emb_row = db.execute(
+                    "SELECT model, vector FROM track_embeddings WHERE track_id = ?",
+                    (tid_int,),
+                ).fetchone()
+                if emb_row is not None and emb_row["vector"]:
+                    try:
+                        seed_vec = unpack_vector(emb_row["vector"])
+                        model = str(emb_row["model"])
+                        for er in db.execute(
+                            "SELECT track_id, vector FROM track_embeddings WHERE model = ? AND track_id != ?",
+                            (model, tid_int),
+                        ).fetchall():
+                            try:
+                                if er["vector"]:
+                                    cand_vecs[int(er["track_id"])] = unpack_vector(er["vector"])
+                            except Exception:
+                                continue
+                    except Exception as exc:
+                        log.debug("Embedding für Track %s nicht lesbar: %s", tid_int, exc)
+                        seed_vec = None
+                        cand_vecs = {}
+
+            seed = _row_to_next_candidate(seed_row, vector=seed_vec)
+
+            where = ["id != ?"]
+            if "status" in available:
+                where.append("(status IS NULL OR status != 'rejected')")
+            cand_rows = db.execute(
+                f"SELECT {select_cols} FROM tracks WHERE {' AND '.join(where)} ORDER BY id ASC",
+                (tid_int,),
+            ).fetchall()
+            candidates = [
+                _row_to_next_candidate(r, vector=cand_vecs.get(int(r["id"])))
+                for r in cand_rows
+            ]
+            return seed, candidates
+    except (sqlite3.Error, OSError) as exc:
+        log.debug("load_next_track_candidates fehlgeschlagen: %s", exc)
+        return None
+
+
+def query_next_tracks(
+    track_db_path: str | Path,
+    track_id: int,
+    *,
+    mode: str = "keep_vibe",
+    limit: int = 10,
+    exclude_ids: Sequence[int] = (),
+) -> dict[str, Any] | None:
+    """Rein lesend. Gibt None zurück, wenn DB oder track_id fehlt; sonst ein Dict mit
+    `seed`, `mode`, `used_embedding` und `results` (JSON-fähig für `/api/tracks/{id}/next`)."""
+    resolved_mode = RecommendMode(mode.strip().lower()) if isinstance(mode, str) else RecommendMode(mode)
+    loaded = load_next_track_candidates(track_db_path, track_id)
+    if loaded is None:
+        return None
+    seed, candidates = loaded
+    results = recommend_next_tracks(
+        seed,
+        candidates,
+        mode=resolved_mode,
+        limit=limit,
+        exclude_ids=exclude_ids,
+    )
+    return {
+        "seed": _candidate_to_dict(seed),
+        "mode": resolved_mode.value,
+        "used_embedding": any(r.used_embedding for r in results),
+        "results": [_next_result_to_dict(r) for r in results],
+    }
 
 
 # Re-Exporte für Abwärtskompatibilität (ausgelagerte Teilmodule).

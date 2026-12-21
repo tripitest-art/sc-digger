@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 
 from ...db import TrackDB, log_activity
+from ...recommender import RecommendMode
 from ...tags import normalize_tag
 from ..audio import resolve_playable_path
 from .. import waveform as waveform_module
@@ -41,6 +42,7 @@ from ..database import (
     _parse_cues,
     list_failed_jobs,
     query_duplicate_groups,
+    query_next_tracks,
     query_similar_tracks,
     query_tracks,
     query_triage_counts,
@@ -204,6 +206,41 @@ def api_track_similar(request: Request, track_id: int):
     top_n = min(max(top_n, 1), 20)
     track_db_path = request.app.state.cfg["state"]["track_db_path"]
     result = query_similar_tracks(track_db_path, track_id, top_n=top_n)
+    if result is None:
+        return JSONResponse({"detail": "Track nicht gefunden"}, status_code=404)
+    return JSONResponse(result)
+
+
+# Next-Track-Recommender in 4 DJ-Modi (Issue #841)
+@router.get("/api/tracks/{track_id}/next")
+def api_track_next(request: Request, track_id: int):
+    params = request.query_params
+    raw_mode = params.get("mode") or RecommendMode.KEEP_VIBE.value
+    try:
+        resolved_mode = RecommendMode(raw_mode.strip().lower())
+    except ValueError:
+        return JSONResponse({"detail": f"Ungültiger Modus: {raw_mode}"}, status_code=400)
+
+    limit = min(max(_query_int(params.get("limit"), 10), 1), 50)
+    exclude_ids: list[int] = []
+    for raw_ex in params.getlist("exclude"):
+        for part in raw_ex.split(","):
+            token = part.strip()
+            if not token:
+                continue
+            try:
+                exclude_ids.append(int(token))
+            except ValueError:
+                return JSONResponse({"detail": f"Ungültige exclude-ID: {token}"}, status_code=400)
+
+    track_db_path = request.app.state.cfg["state"]["track_db_path"]
+    result = query_next_tracks(
+        track_db_path,
+        track_id,
+        mode=resolved_mode.value,
+        limit=limit,
+        exclude_ids=exclude_ids,
+    )
     if result is None:
         return JSONResponse({"detail": "Track nicht gefunden"}, status_code=404)
     return JSONResponse(result)
