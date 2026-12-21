@@ -30,7 +30,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Sequence
 from zoneinfo import ZoneInfo
 
 from .analysis import analyze_track, resolve_bpm
@@ -1240,7 +1240,7 @@ def _discover(cfg: Config, dry_run: bool, no_telegram: bool) -> int:
 
 # ------------------------------------------------------------------ Lauf-Sperre
 # Nur lesende Modi brauchen keine Sperre; sie dürfen neben einem laufenden discover starten.
-LOCK_FREE_MODES = frozenset({"stats"})
+LOCK_FREE_MODES = frozenset({"stats", "next"})
 
 
 def run_locked(cfg: Config, mode: str, fn: Callable[[], None], *, no_telegram: bool = False,
@@ -1778,6 +1778,36 @@ def run_auto_cues(
     return report
 
 
+def run_next_cmd(
+    cfg: Config,
+    *,
+    track_id: int,
+    mode: str = "keep_vibe",
+    limit: int = 10,
+    exclude_ids: Sequence[int] = (),
+) -> str:
+    """Lädt Seed und Kandidaten rein lesend aus der Track-DB, ruft `recommend_next_tracks`
+    auf, druckt `format_next_tracks(...)` und gibt den Text zurück."""
+    from .recommender import format_next_tracks, recommend_next_tracks
+    from .web.database import load_next_track_candidates
+
+    track_db_path = cfg["state"]["track_db_path"]
+    loaded = load_next_track_candidates(track_db_path, track_id)
+    if loaded is None:
+        raise ValueError(f"Track #{track_id} nicht in der Track-DB gefunden: {track_db_path}")
+    seed, candidates = loaded
+    results = recommend_next_tracks(
+        seed,
+        candidates,
+        mode=mode,
+        limit=limit,
+        exclude_ids=exclude_ids,
+    )
+    text = format_next_tracks(seed, results, mode=mode)
+    print(text)
+    return text
+
+
 # ------------------------------------------------------------------ CLI
 def cli() -> None:
     common = argparse.ArgumentParser(add_help=False)
@@ -1888,6 +1918,18 @@ def cli() -> None:
     ac.add_argument("--no-backup", action="store_true",
                     help="Kein .bak-Backup vor dem atomaren Überschreiben anlegen")
 
+    nx = sub.add_parser("next", parents=[common],
+                        help="Passende Anschlusstracks in 4 DJ-Modi vorschlagen")
+    nx.add_argument("track_id", type=int, help="Track-ID aus der Track-DB")
+    # dest != "mode", weil subparsers(dest="mode") bereits den Subcommand-Namen trägt.
+    nx.add_argument("--mode", dest="recommend_mode", default="keep_vibe",
+                    choices=("keep_vibe", "push_harder", "take_breath", "surprise"),
+                    help="DJ-Modus (Standard: keep_vibe)")
+    nx.add_argument("--limit", type=int, default=10,
+                    help="Maximale Anzahl Vorschläge (Standard: 10)")
+    nx.add_argument("--exclude", nargs="*", action="extend", default=[],
+                    help="Auszuschließende Track-IDs (einzeln oder kommasepariert)")
+
     a = ap.parse_args()
     install_redacting_logging(logging.DEBUG if a.verbose else logging.INFO)
     cfg = Config.load(a.config)
@@ -1965,6 +2007,20 @@ def cli() -> None:
                 min_confidence=a.min_confidence,
                 no_backup=a.no_backup,
                 dry_run=a.dry_run,
+            )
+        elif a.mode == "next":
+            exclude_ids: list[int] = []
+            for token in a.exclude:
+                for part in str(token).split(","):
+                    part = part.strip()
+                    if part:
+                        exclude_ids.append(int(part))
+            run_next_cmd(
+                cfg,
+                track_id=a.track_id,
+                mode=a.recommend_mode,
+                limit=a.limit,
+                exclude_ids=exclude_ids,
             )
         else:
             run_discover(cfg, a.dry_run, a.no_telegram)

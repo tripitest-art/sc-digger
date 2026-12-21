@@ -17,7 +17,8 @@
   .card-tracks > .card-header {
     order: 1;
   }
-  .card-tracks > #similar-panel {
+  .card-tracks > #similar-panel,
+  .card-tracks > #next-panel {
     order: 2;
   }
   .card-tracks > .filter-chips {
@@ -127,6 +128,17 @@
   }
   .similar-panel-error {
     color: var(--accent-err);
+  }
+  .next-mode-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-bottom: 0.65rem;
+  }
+  .next-mode-tab.active {
+    border-color: var(--accent-primary);
+    background-color: var(--accent-primary);
+    color: #fff;
   }
   .tag-chip {
     display: inline-block;
@@ -571,6 +583,7 @@
     </span>
   </div>
   <div id="similar-panel" hidden class="similar-panel"></div>
+  <div id="next-panel" hidden class="similar-panel"></div>
   <details class="spalten-wahl">
     <summary>Spalten auswählen</summary>
     <div class="spalten-wahl-content">
@@ -813,6 +826,7 @@
           {% set m_url = match_url(track.key_camelot, track.bpm) %}
           <div class="flex-inline-gap">
             <button type="button" class="btn-page btn-xs" data-similar-btn data-track-id="{{ track.id }}" onclick="showSimilarTracks(this)">Ähnlich</button>
+            <button type="button" class="btn-page btn-xs" data-next-btn data-track-id="{{ track.id }}" onclick="showNextTracks(this.dataset.trackId)">Nächster Track</button>
             {% if m_url %}
             <a href="{{ m_url }}" class="btn-page match-btn btn-xs" title="⚡ Match: Harmonisch passende Tracks im Mix-Finder suchen" aria-label="⚡ Match">{{ icon("match", 14) }} Match</a>
             {% endif %}
@@ -885,6 +899,7 @@
       <button type="button" class="dj-deck-btn" onclick="rateActiveTrack('like')" title="Approve / Gefällt mir (A / +)">👍</button>
       <button type="button" class="dj-deck-btn" onclick="rateActiveTrack('later')" title="Skip / Später (S)">⏳</button>
       <button type="button" class="dj-deck-btn" onclick="rateActiveTrack('dislike')" title="Dislike / Passt nicht (X / -)">👎</button>
+      <button type="button" id="deck-next-btn" class="dj-deck-btn" data-deck-next-btn onclick="if (activeTrackId) showNextTracks(activeTrackId);" title="Passende Anschlusstracks vorschlagen">⏭ Nächster Track</button>
       <button type="button" id="deck-help-btn" class="dj-deck-btn" title="Tastaturkürzel anzeigen (?)">?</button>
     </div>
     <div class="dj-deck-shortcuts">
@@ -1030,6 +1045,178 @@
       closeBtn.textContent = '✕ Schließen';
       closeBtn.addEventListener('click', () => { panel.hidden = true; });
       hdr.append(errDiv, closeBtn);
+      panel.appendChild(hdr);
+    }
+  }
+
+  const NEXT_MODES = [
+    { key: 'keep_vibe', label: 'Vibe halten' },
+    { key: 'push_harder', label: 'Push Harder' },
+    { key: 'take_breath', label: 'Durchatmen' },
+    { key: 'surprise', label: 'Überraschung' },
+  ];
+
+  // Empfohlenen Track direkt über das Sticky DJ Deck vorhören (auch außerhalb der aktuellen Tabellenseite)
+  function playTrackDirect(track) {
+    if (!track || !deckAudio) { return; }
+    const tid = String(track.track_id ?? track.id ?? '');
+    if (!tid) { return; }
+    const src = `/api/audio/${tid}`;
+    if (deckAudio.getAttribute('src') !== src) {
+      deckAudio.setAttribute('src', src);
+    }
+    activeTrackId = tid;
+    deckTitle.textContent = (track.artist || '—') + ' – ' + (track.title || '—');
+    const parts = [];
+    if (track.bpm !== null && track.bpm !== undefined && track.bpm !== '') {
+      parts.push(track.bpm + ' BPM');
+    }
+    if (track.key_camelot) {
+      parts.push('Key ' + track.key_camelot);
+    }
+    if (track.energy !== null && track.energy !== undefined && track.energy !== '') {
+      parts.push('Energie ' + track.energy);
+    }
+    deckMeta.textContent = parts.join(' · ') || 'Lokales Audio';
+    if (deckBar) { deckBar.classList.add('visible'); }
+    if (window.TriageWaveform) { window.TriageWaveform.load(activeTrackId); }
+    const p = deckAudio.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {});
+    }
+    markActiveRow();
+  }
+
+  // Next-Track-Recommender in 4 DJ-Modi laden und im Panel anzeigen (Issue #841)
+  async function showNextTracks(trackId, mode = 'keep_vibe') {
+    const panel = document.getElementById('next-panel');
+    if (!panel || !trackId) return;
+
+    panel.hidden = false;
+    panel.innerHTML = '<div class="meta">Lade Anschlusstracks...</div>';
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    function makeCloseBtn() {
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'btn-page btn-xs';
+      closeBtn.textContent = '✕ Schließen';
+      closeBtn.addEventListener('click', () => { panel.hidden = true; });
+      return closeBtn;
+    }
+
+    try {
+      const resp = await fetch(`/api/tracks/${trackId}/next?mode=${encodeURIComponent(mode)}`);
+      if (!resp.ok) {
+        throw new Error('HTTP ' + resp.status);
+      }
+      const data = await resp.json();
+      const seed = data.seed || {};
+      const seedName = [seed.artist, seed.title].filter(Boolean).join(' – ') || `Track #${trackId}`;
+      const methodLabel = data.used_embedding ? 'Audio-Embedding' : 'Metadaten-Fallback';
+
+      panel.replaceChildren();
+
+      const hdr = document.createElement('div');
+      hdr.className = 'similar-panel-header';
+      const titleEl = document.createElement('strong');
+      titleEl.textContent = `🎛️ Nächster Track für ${seedName} (${methodLabel})`;
+      hdr.append(titleEl, makeCloseBtn());
+
+      const tabs = document.createElement('div');
+      tabs.className = 'next-mode-tabs';
+      NEXT_MODES.forEach((m) => {
+        const tabBtn = document.createElement('button');
+        tabBtn.type = 'button';
+        tabBtn.className = 'btn-page btn-xs next-mode-tab' + (data.mode === m.key ? ' active' : '');
+        tabBtn.dataset.nextMode = m.key;
+        tabBtn.textContent = m.label;
+        tabBtn.addEventListener('click', () => showNextTracks(trackId, m.key));
+        tabs.appendChild(tabBtn);
+      });
+
+      if (!data.results || data.results.length === 0) {
+        const emptyEl = document.createElement('div');
+        emptyEl.className = 'meta';
+        emptyEl.textContent = 'Keine passenden Anschlusstracks gefunden.';
+        panel.append(hdr, tabs, emptyEl);
+        return;
+      }
+
+      const scroll = document.createElement('div');
+      scroll.className = 'table-scroll';
+      const tbl = document.createElement('table');
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      for (const label of ['Rang', 'Artist', 'Titel', 'BPM', 'Key', 'Energie', 'Match %', 'Anhören']) {
+        const th = document.createElement('th');
+        th.textContent = label;
+        headRow.appendChild(th);
+      }
+      thead.appendChild(headRow);
+
+      const tbody = document.createElement('tbody');
+      data.results.forEach((item, idx) => {
+        const pct = ((item.match_score || 0) * 100).toFixed(1) + '%';
+        const keyVal = item.key_camelot || '—';
+        const bpmVal = item.bpm !== null && item.bpm !== undefined ? String(item.bpm) : '—';
+        const energyVal = item.energy !== null && item.energy !== undefined ? String(item.energy) : '—';
+
+        const tr = document.createElement('tr');
+
+        const tdRank = document.createElement('td');
+        tdRank.className = 'mono';
+        tdRank.textContent = String(idx + 1);
+
+        const tdArtist = document.createElement('td');
+        const strongArtist = document.createElement('strong');
+        strongArtist.textContent = item.artist || '—';
+        tdArtist.appendChild(strongArtist);
+
+        const tdTitle = document.createElement('td');
+        tdTitle.textContent = item.title || '—';
+
+        const tdBpm = document.createElement('td');
+        tdBpm.className = 'mono';
+        tdBpm.textContent = bpmVal;
+
+        const tdKey = document.createElement('td');
+        tdKey.className = 'mono';
+        tdKey.textContent = keyVal;
+
+        const tdEnergy = document.createElement('td');
+        tdEnergy.className = 'mono';
+        tdEnergy.textContent = energyVal;
+
+        const tdPct = document.createElement('td');
+        tdPct.className = 'mono';
+        const strongPct = document.createElement('strong');
+        strongPct.textContent = pct;
+        tdPct.appendChild(strongPct);
+
+        const tdPlay = document.createElement('td');
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.className = 'btn-page btn-xs';
+        playBtn.textContent = '▶';
+        playBtn.title = 'Im DJ Deck vorhören';
+        playBtn.addEventListener('click', () => playTrackDirect(item));
+        tdPlay.appendChild(playBtn);
+
+        tr.append(tdRank, tdArtist, tdTitle, tdBpm, tdKey, tdEnergy, tdPct, tdPlay);
+        tbody.appendChild(tr);
+      });
+      tbl.append(thead, tbody);
+      scroll.appendChild(tbl);
+      panel.append(hdr, tabs, scroll);
+    } catch (err) {
+      panel.replaceChildren();
+      const hdr = document.createElement('div');
+      hdr.className = 'similar-panel-header';
+      const errDiv = document.createElement('div');
+      errDiv.className = 'meta similar-panel-error';
+      errDiv.textContent = `Fehler beim Laden der Anschlusstracks: ${err.message}`;
+      hdr.append(errDiv, makeCloseBtn());
       panel.appendChild(hdr);
     }
   }

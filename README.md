@@ -59,7 +59,7 @@
 | Betrieb | Übernommen-Erkennung per Fingerprint (`audit --check-adopted`) | vorhanden | [Sammlungs-Audit](docs/funktionen.md#sammlungs-audit) |
 | Web | Statusseite mit Tagesablauf, Statistik & Trend-Radar, Digest-Explorer (`/digest`), Kaufliste (`/kaufliste`), Quarantäne & Download-Retry-Warteschlange (`/rejected#download-retries`), Konfigeditor (`/config`) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Durchhör-Modus für den Digest mit Tastatursteuerung (`/digest/durchhoeren`) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
-| Web | Track-Explorer (`/tracks`) mit Triage-Filter-Tabs (`Ungeprüft`, `Freigegeben`, `In Verarbeitung`, `Rekordbox-Ready`, `Fehler`), Vorhören mit Canvas-Waveform, Ähnlichkeitssuche und Taste-Filter | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
+| Web | Track-Explorer (`/tracks`) mit Triage-Filter-Tabs (`Ungeprüft`, `Freigegeben`, `In Verarbeitung`, `Rekordbox-Ready`, `Fehler`), Vorhören mit Canvas-Waveform, Ähnlichkeitssuche, Next-Track-Recommender (4 DJ-Modi) und Taste-Filter | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Track-Detailseite mit Lebenslauf, Hörprobe und Aktionen (Bewerten, Matcher, Retry, Gate öffnen, Datei ablegen) auf `/track/sc/<id>` | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Schnellsuche über Navigation und direkte Track-Treffer (Taste /) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Freie Tags im Track-Explorer setzen und filtern | vorhanden | [Freie Tags](docs/funktionen.md#freie-tags) |
@@ -131,6 +131,7 @@ Alle Modi verstehen `--config <datei>` (Standard `config.yaml`), `--dry-run`, `-
 | `energy-backfill` | Trägt die Energie-Stufe (1–5) für Tracks ohne Wert in der Track-DB nach (nie in Datei-Tags); `--limit` und `--force`. |
 | `taste` | Trainiert den Taste-Score und schreibt ihn in die Track-DB; `--evaluate` prüft die Modellgüte rein lesend (`--test-ratio`, `--json`). |
 | `requeue` | Setzt hängende Jobs der Job-Warteschlange (`running`, Worker abgestürzt) auf `pending` zurück; `--timeout-minutes` legt die Zeitgrenze für alle Job-Typen fest (Standard: je Job-Typ). |
+| `next <track_id>` | Next-Track-Recommender in 4 DJ-Modi (`keep_vibe`, `push_harder`, `take_breath`, `surprise`) über `--mode`, `--limit` (Standard 10) und `--exclude`. |
 
 **Standalone-CLIs (eigene Module):** Neben `sc_digger.main` existieren eigenständige Einstiegspunkte für den Betrieb und Export:
 `python -m sc_digger.worker` (GPU-Worker-Client für Cue- und Embedding-Jobs), `python -m sc_digger.watch` (Verfügbarkeits-Wächter), `python -m sc_digger.backup {run,restore}` (WAL-konsistente SQLite-Sicherung & Wiederherstellung), `python -m sc_digger.gpu_wake` (Workstation per Wake-Proxy wecken) und `python -m sc_digger.dj_export` (harmonischer M3U8-/CSV-Playlist-Export).
