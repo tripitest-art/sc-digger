@@ -299,3 +299,16 @@ def download_artwork(
         except Exception as e:
             log.debug("Cover-Download fehlgeschlagen (%s): %s", candidate, e)
     return None
+
+
+def load_fallback_artwork() -> tuple[bytes, str] | None:
+    """Lädt das eingebaute sc-digger-Logo als Fallback-Cover (JPEG). Wirft nie."""
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent / "web" / "static" / "img" / "cover-fallback.jpg"
+    try:
+        if path.is_file():
+            return (path.read_bytes(), "image/jpeg")
+    except Exception as e:
+        log.debug("Fallback-Cover konnte nicht geladen werden: %s", e)
+    return None

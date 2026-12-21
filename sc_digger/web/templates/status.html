@@ -8,6 +8,8 @@
 <meta http-equiv="refresh" content="60">
 <style>
   .status-hero {
+    position: relative;
+    overflow: hidden;
     background: linear-gradient(135deg, rgba(16, 20, 29, 0.95) 0%, rgba(22, 28, 40, 0.95) 100%);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -19,6 +21,18 @@
     justify-content: space-between;
     align-items: center;
     gap: 1.25rem;
+  }
+  .status-hero::after {
+    content: "";
+    position: absolute;
+    right: -1.5rem;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 11rem;
+    height: 11rem;
+    background: url("/static/img/logo-light.png") center / contain no-repeat;
+    opacity: 0.055;
+    pointer-events: none;
   }
   .hero-meta-row {
     display: flex;
