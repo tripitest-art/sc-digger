@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import logging
 import os
 import random
@@ -78,6 +79,7 @@ from .soundcloud import (
 )
 from .stats import calculate_stats, format_stats, render_stats_chart, send_weekly_digest
 from .taste import run_taste
+from .taste_eval import evaluate_taste, format_taste_eval
 from .structure import (
     analyze_structure,
     analyze_track_structure,
@@ -1515,6 +1517,25 @@ def run_taste_cmd(cfg: Config, *, dry_run: bool = False, now: str | None = None)
     return text
 
 
+def run_taste_eval_cmd(
+    cfg: Config,
+    *,
+    test_ratio: float = 0.2,
+    as_json: bool = False,
+) -> str:
+    """Öffnet die Track-DB, ruft `evaluate_taste` auf, druckt Text oder JSON und gibt den
+    String zurück. Verändert weder DB noch gespeichertes Taste-Modell."""
+    with TrackDB(cfg["state"]["track_db_path"]) as db:
+        report = evaluate_taste(db, test_ratio=test_ratio)
+    out = (
+        json.dumps(report.to_dict(), ensure_ascii=False, indent=2)
+        if as_json
+        else format_taste_eval(report)
+    )
+    print(out)
+    return out
+
+
 def run_requeue_cmd(
     cfg: Config,
     *,
@@ -1828,8 +1849,14 @@ def cli() -> None:
     en.add_argument("--force", action="store_true",
                     help="Alle Tracks neu messen (auch mit vorhandener Energie), um fehlende Einzelwerte wie spectral_centroid_hz nachzuziehen")
 
-    sub.add_parser("taste", parents=[common],
-                   help="Taste-Score trainieren und für Tracks mit Embedding speichern")
+    ts = sub.add_parser("taste", parents=[common],
+                        help="Taste-Score trainieren und für Tracks mit Embedding speichern")
+    ts.add_argument("--evaluate", action="store_true",
+                    help="Modellgüte rein lesend per zeitlichem Split und Artist-Split prüfen")
+    ts.add_argument("--test-ratio", type=float, default=0.2,
+                    help="Anteil des Test-Splits bei --evaluate (0 < Wert < 1, Standard: 0.2)")
+    ts.add_argument("--json", action="store_true",
+                    help="Ergebnis von --evaluate als JSON ausgeben")
 
     sub.add_parser("kaufliste", parents=[common],
                    help="Kaufliste per Telegram senden (wöchentlicher Cron-Job)")
@@ -1907,7 +1934,10 @@ def cli() -> None:
         elif a.mode == "energy-backfill":
             run_energy_backfill(cfg, dry_run=a.dry_run, limit=a.limit, force=a.force)
         elif a.mode == "taste":
-            logged("taste", lambda: run_taste_cmd(cfg, dry_run=a.dry_run))
+            if a.evaluate:
+                run_taste_eval_cmd(cfg, test_ratio=a.test_ratio, as_json=a.json)
+            else:
+                logged("taste", lambda: run_taste_cmd(cfg, dry_run=a.dry_run))
         elif a.mode == "kaufliste":
             from . import output as _output
             logged("kaufliste", lambda: _output.send_kaufliste(cfg, dry_run=a.dry_run))
