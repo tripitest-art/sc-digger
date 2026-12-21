@@ -123,7 +123,7 @@ Alle Modi verstehen `--config <datei>` (Standard `config.yaml`), `--dry-run`, `-
 | `cleanup-inbox` | Listet Inbox-Dubletten derselben SoundCloud-ID; `--move` verschiebt sie nach `_rejected/duplicate/`. |
 | `embed-backfill` | Reiht Embedding-Jobs für vorhandene Tracks ein; `--all` und `--limit`. |
 | `energy-backfill` | Trägt die Energie-Stufe (1–5) für Tracks ohne Wert in der Track-DB nach (nie in Datei-Tags); `--limit` und `--force`. |
-| `taste` | Trainiert den Taste-Score und schreibt ihn in die Track-DB. |
+| `taste` | Trainiert den Taste-Score und schreibt ihn in die Track-DB; `--evaluate` prüft die Modellgüte rein lesend (`--test-ratio`, `--json`). |
 | `requeue` | Setzt hängende Jobs der Job-Warteschlange (`running`, Worker abgestürzt) auf `pending` zurück; `--timeout-minutes` legt die Zeitgrenze für alle Job-Typen fest (Standard: je Job-Typ). |
 
 **Standalone-CLIs (eigene Module):** Neben `sc_digger.main` existieren eigenständige Einstiegspunkte für den Betrieb und Export:
