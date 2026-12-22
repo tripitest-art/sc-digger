@@ -59,7 +59,7 @@
 | Betrieb | Übernommen-Erkennung per Fingerprint (`audit --check-adopted`) | vorhanden | [Sammlungs-Audit](docs/funktionen.md#sammlungs-audit) |
 | Web | Statusseite mit Tagesablauf, Statistik & Trend-Radar, Digest-Explorer (`/digest`), Kaufliste (`/kaufliste`), Quarantäne & Download-Retry-Warteschlange (`/rejected#download-retries`), Konfigeditor (`/config`) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Durchhör-Modus für den Digest mit Tastatursteuerung (`/digest/durchhoeren`) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
-| Web | Track-Explorer (`/tracks`) mit Triage-Filter-Tabs (`Ungeprüft`, `Freigegeben`, `In Verarbeitung`, `Rekordbox-Ready`, `Fehler`), Vorhören mit Canvas-Waveform, Ähnlichkeitssuche, Next-Track-Recommender (4 DJ-Modi) und Taste-Filter | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
+| Web | Track-Explorer (`/tracks`) mit Triage-Filter-Tabs (`Ungeprüft`, `Freigegeben`, `In Verarbeitung`, `Rekordbox-Ready`, `Fehler`), Vorhören mit Canvas-Waveform, Ähnlichkeitssuche, Next-Track-Recommender (4 DJ-Modi), Taste-Filter und Taste-Modell-Prüfung („Modell prüfen“) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Track-Detailseite mit Lebenslauf, Hörprobe und Aktionen (Bewerten, Matcher, Retry, Gate öffnen, Datei ablegen) auf `/track/sc/<id>` | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Schnellsuche über Navigation und direkte Track-Treffer (Taste /) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Web | Freie Tags im Track-Explorer setzen und filtern | vorhanden | [Freie Tags](docs/funktionen.md#freie-tags) |
@@ -72,7 +72,7 @@
 | Web | Kuratoren-Übersicht (`/kuratoren`): welche Artists die Sammlung tragen, mit Rating-Anteil und Ø BPM; Kandidaten-Block mit Startknopf für das Kuratoren-Mining (Profile, die 👍-Tracks liken) | vorhanden | [Kuratoren](docs/funktionen.md#kuratoren) |
 | Web | Aktivitätsverlauf (`/verlauf`) und Konfigurationsverlauf mit Wiederherstellen früherer Override-Stände (`/config/verlauf`) | vorhanden | [Web-Dashboard](docs/funktionen.md#web-dashboard) |
 | Daten | Freie Tags je Track (`track_tags`) und Smartlists mit Regel-Engine und Web-Export (`/smartlists`) | vorhanden | [Smartlists](docs/funktionen.md#smartlists) |
-| KI | Taste-Score aus Audio-Embeddings und Feedback | vorhanden | [Taste-Score](docs/funktionen.md#taste-score) |
+| KI | Taste-Score aus Audio-Embeddings und Feedback (CLI `taste --evaluate` und Button „Modell prüfen“ in `/tracks`) | vorhanden | [Taste-Score](docs/funktionen.md#taste-score) |
 | KI | GPU-Worker-Job-Queue für Cues und Embeddings | vorhanden | [GPU-Worker](docs/funktionen.md#gpu-worker-und-job-queue) |
 | Geplant | Next-Track-Recommender im Set-Builder per Embedding-Ähnlichkeit (Einzeltrack-Ähnlichkeit in `/tracks` und `/similar` bereits vorhanden) | geplant | [ROADMAP Phase 5.5](ROADMAP.md) |
 | Geplant | Stem-Export via Demucs für 3-Deck-Tools (Demucs-Stem-Prüfung für Cue-Jobs bereits vorhanden) | geplant | [ROADMAP Phase 5.5](ROADMAP.md) |

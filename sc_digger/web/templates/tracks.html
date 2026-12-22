@@ -18,7 +18,8 @@
     order: 1;
   }
   .card-tracks > #similar-panel,
-  .card-tracks > #next-panel {
+  .card-tracks > #next-panel,
+  .card-tracks > #taste-eval-panel {
     order: 2;
   }
   .card-tracks > .filter-chips {
@@ -139,6 +140,40 @@
     border-color: var(--accent-primary);
     background-color: var(--accent-primary);
     color: #fff;
+  }
+  .taste-eval-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.5rem;
+    font-size: 0.85rem;
+    margin-bottom: 0.75rem;
+    color: var(--text-muted);
+  }
+  .taste-eval-splits {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.75rem;
+  }
+  .taste-eval-card {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.75rem;
+  }
+  .taste-eval-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.35rem;
+  }
+  .taste-eval-metrics {
+    width: 100%;
+    font-size: 0.82rem;
+    margin-top: 0.45rem;
+  }
+  .taste-eval-metrics td {
+    padding: 0.2rem 0.25rem;
   }
   .tag-chip {
     display: inline-block;
@@ -578,12 +613,16 @@
 <div class="card card-tracks">
   <div class="card-header">
     <h2 class="card-title m-0">Treffer</h2>
-    <span class="meta meta-sm" data-taste-info>
-      {% if taste_info %}Taste-Modell vom {{ taste_info.trained_at }} · {{ taste_info.n_pos }} gefällt / {{ taste_info.n_neg }} gefällt nicht{% else %}Taste-Modell: noch nicht trainiert{% endif %}
-    </span>
+    <div class="flex-inline-gap">
+      <span class="meta meta-sm" data-taste-info>
+        {% if taste_info %}Taste-Modell vom {{ taste_info.trained_at }} · {{ taste_info.n_pos }} gefällt / {{ taste_info.n_neg }} gefällt nicht{% else %}Taste-Modell: noch nicht trainiert{% endif %}
+      </span>
+      <button type="button" class="btn-page btn-xs" id="taste-eval-btn" data-taste-eval-btn onclick="runTasteEvaluation(this)">Modell prüfen</button>
+    </div>
   </div>
   <div id="similar-panel" hidden class="similar-panel"></div>
   <div id="next-panel" hidden class="similar-panel"></div>
+  <div id="taste-eval-panel" hidden class="similar-panel"></div>
   <details class="spalten-wahl">
     <summary>Spalten auswählen</summary>
     <div class="spalten-wahl-content">
@@ -1218,6 +1257,147 @@
       errDiv.textContent = `Fehler beim Laden der Anschlusstracks: ${err.message}`;
       hdr.append(errDiv, makeCloseBtn());
       panel.appendChild(hdr);
+    }
+  }
+
+  // Rein lesende Taste-Score-Evaluierung laden und anzeigen (Issue #846)
+  async function runTasteEvaluation(btn) {
+    const panel = document.getElementById('taste-eval-panel');
+    if (!panel) return;
+
+    function makeCloseBtn() {
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'btn-page btn-xs';
+      closeBtn.textContent = '✕ Schließen';
+      closeBtn.addEventListener('click', () => { panel.hidden = true; });
+      return closeBtn;
+    }
+
+    function fmtNum(val) {
+      if (val === null || val === undefined || !isFinite(val)) return '—';
+      return Number(val).toFixed(3);
+    }
+
+    function renderSplitCard(title, split) {
+      const card = document.createElement('div');
+      card.className = 'taste-eval-card';
+
+      const head = document.createElement('div');
+      head.className = 'taste-eval-card-head';
+      const titleEl = document.createElement('strong');
+      titleEl.textContent = title;
+      const badge = document.createElement('span');
+      badge.className = 'badge ' + (split && split.ok ? 'badge-ok' : 'badge-warn');
+      badge.textContent = split && split.ok ? 'Auswertbar' : 'Nicht auswertbar';
+      head.append(titleEl, badge);
+      card.appendChild(head);
+
+      if (!split) {
+        const emptyEl = document.createElement('div');
+        emptyEl.className = 'meta';
+        emptyEl.textContent = 'Keine Daten vorhanden.';
+        card.appendChild(emptyEl);
+        return card;
+      }
+
+      const countsEl = document.createElement('div');
+      countsEl.className = 'meta mono';
+      countsEl.textContent = `Train: ${split.train_pos}+ / ${split.train_neg}- · Test: ${split.test_pos}+ / ${split.test_neg}-`;
+      card.appendChild(countsEl);
+
+      if (!split.ok) {
+        const reasonEl = document.createElement('div');
+        reasonEl.className = 'meta';
+        reasonEl.textContent = split.reason || 'Nicht auswertbar';
+        card.appendChild(reasonEl);
+        return card;
+      }
+
+      const tbl = document.createElement('table');
+      tbl.className = 'taste-eval-metrics';
+      const tbody = document.createElement('tbody');
+      const rows = [
+        ['ROC-AUC', fmtNum(split.roc_auc)],
+        ['PR-AUC', fmtNum(split.pr_auc)],
+        ['Baseline', fmtNum(split.baseline_positive_rate)],
+        ['Precision@10', fmtNum(split.precision_at_10)],
+        ['Precision@50', fmtNum(split.precision_at_50)],
+      ];
+      rows.forEach(([label, val]) => {
+        const tr = document.createElement('tr');
+        const tdLabel = document.createElement('td');
+        tdLabel.className = 'meta';
+        tdLabel.textContent = label;
+        const tdVal = document.createElement('td');
+        tdVal.className = 'mono';
+        const strongVal = document.createElement('strong');
+        strongVal.textContent = val;
+        tdVal.appendChild(strongVal);
+        tr.append(tdLabel, tdVal);
+        tbody.appendChild(tr);
+      });
+      tbl.appendChild(tbody);
+      card.appendChild(tbl);
+      return card;
+    }
+
+    if (btn) btn.disabled = true;
+    panel.hidden = false;
+    panel.replaceChildren();
+    const loadingEl = document.createElement('div');
+    loadingEl.className = 'meta';
+    loadingEl.textContent = 'Prüfe Taste-Modell...';
+    panel.appendChild(loadingEl);
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    try {
+      const resp = await fetch('/api/taste/evaluate');
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || ('HTTP ' + resp.status));
+      }
+
+      panel.replaceChildren();
+      const hdr = document.createElement('div');
+      hdr.className = 'similar-panel-header';
+      const titleEl = document.createElement('strong');
+      titleEl.textContent = 'Taste-Evaluierung (rein lesend)';
+      hdr.append(titleEl, makeCloseBtn());
+
+      const summary = document.createElement('div');
+      summary.className = 'taste-eval-summary';
+      const covPct = ((data.coverage || 0) * 100).toFixed(1);
+      const summaryItems = [
+        `Embedding-Modell: ${data.embedding_model || 'keins'}`,
+        `Abdeckung: ${data.embedded_tracks}/${data.total_tracks} Tracks (${covPct} %)`,
+        `Beispiele: ${data.labeled_pos} gefällt / ${data.labeled_neg} gefällt nicht`,
+      ];
+      summaryItems.forEach((text) => {
+        const span = document.createElement('span');
+        span.textContent = text;
+        summary.appendChild(span);
+      });
+
+      const splits = document.createElement('div');
+      splits.className = 'taste-eval-splits';
+      splits.append(
+        renderSplitCard('Zeit-Split', data.temporal),
+        renderSplitCard('Artist-Split', data.unseen_artists),
+      );
+
+      panel.append(hdr, summary, splits);
+    } catch (err) {
+      panel.replaceChildren();
+      const hdr = document.createElement('div');
+      hdr.className = 'similar-panel-header';
+      const errDiv = document.createElement('div');
+      errDiv.className = 'meta similar-panel-error';
+      errDiv.textContent = `Fehler bei der Modell-Prüfung: ${err.message}`;
+      hdr.append(errDiv, makeCloseBtn());
+      panel.appendChild(hdr);
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
